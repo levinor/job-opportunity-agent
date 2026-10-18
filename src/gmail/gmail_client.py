@@ -1,51 +1,75 @@
-from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-SCOPES = [
-    "https://www.googleapis.com/auth/gmail.readonly"
-]
+from auth.auth_manager import AuthManager
 
-creds = Credentials.from_authorized_user_file(
-    "src/auth/token.json",
-    SCOPES
-)
 
-service = build(
-    "gmail",
-    "v1",
-    credentials=creds
-)
+class GmailClient:
 
-results = service.users().messages().list(
-    userId="me",
-    labelIds=["Label_4961274221813533233"],
-    maxResults=20
-).execute()
+    def __init__(self):
 
-messages = results.get("messages", [])
+        creds = AuthManager.get_credentials()
 
-print(f"Correos encontrados: {len(messages)}")
+        self.service = build(
+            "gmail",
+            "v1",
+            credentials=creds
+        )
 
-for message in messages:
+    def get_label_id(
+        self,
+        label_name: str
+    ):
 
-    msg = service.users().messages().get(
-        userId="me",
-        id=message["id"]
-    ).execute()
+        labels = self.service.users().labels().list(
+            userId="me"
+        ).execute()
 
-    headers = msg["payload"]["headers"]
+        for label in labels["labels"]:
 
-    subject = ""
-    sender = ""
+            if label["name"] == label_name:
+                return label["id"]
 
-    for header in headers:
-        if header["name"] == "Subject":
-            subject = header["value"]
+        raise ValueError(
+            f"Label '{label_name}' not found."
+        )
 
-        if header["name"] == "From":
-            sender = header["value"]
+    def get_messages(
+        self,
+        label_name: str,
+        max_results: int = 50
+    ):
 
-    print("\n----------------")
-    print(f"From: {sender}")
-    print(f"Subject: {subject}")
-    print("----------------\n") 
+        label_id = self.get_label_id(
+            label_name
+        )
+
+        response = self.service.users().messages().list(
+            userId="me",
+            labelIds=[label_id],
+            maxResults=max_results
+        ).execute()
+
+        return response.get(
+            "messages",
+            []
+        )
+
+    def get_message_headers(
+        self,
+        message_id: str
+    ):
+
+        msg = self.service.users().messages().get(
+            userId="me",
+            id=message_id
+        ).execute()
+
+        headers = msg["payload"]["headers"]
+
+        result = {}
+
+        for header in headers:
+
+            result[header["name"]] = header["value"]
+
+        return result
