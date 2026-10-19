@@ -1,6 +1,11 @@
 {
   "gmail": {
     "job_label": "JobSearch",
-    "max_results": 50
+    "max_results": 20
+  },
+
+  "ai": {
+    "provider": "openai",
+    "model": "gpt-4o-mini"
   }
 }

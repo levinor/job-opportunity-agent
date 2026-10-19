@@ -1,6 +1,8 @@
 import json
 
 from gmail.gmail_client import GmailClient
+from ai.openai_job_extractor import test
+
 
 with open(
     "src/config/config.json",
@@ -22,8 +24,5 @@ for message in messages:
             message["id"]
         )
 
-        print(email.subject)
-
-        print(email.body[:1000])
-
-        print("-" * 50)
+        jobs = test(email)
+        print(jobs)
