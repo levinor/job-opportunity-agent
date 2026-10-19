@@ -2,6 +2,7 @@ import json
 
 from gmail.gmail_client import GmailClient
 from ai.openai_job_extractor import test
+from reporting.job_repository import JobRepository
 
 
 with open(
@@ -12,6 +13,7 @@ with open(
     config = json.load(f)
 
 gmail = GmailClient()
+repository = JobRepository()
 
 messages = gmail.get_messages(
     config["gmail"]["job_label"],
@@ -25,4 +27,4 @@ for message in messages:
         )
 
         jobs = test(email)
-        print(jobs)
+        repository.save_many(jobs)
