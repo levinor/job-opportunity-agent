@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 
 
 @dataclass
@@ -21,3 +22,13 @@ class JobOpportunity:
     score: int | None = None
 
     extraction_source: str = "llm"
+
+    first_seen: datetime | None = None
+
+    last_seen: datetime | None = None
+
+    deep_analyzed: bool = False
+
+    deep_score: int | None = None
+
+    deep_summary: str | None = None
