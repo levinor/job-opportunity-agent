@@ -15,9 +15,14 @@ job-opportunity-agent/
 ```
 
 `jobs.csv` is the source of truth. Reappearing jobs update `last_seen` and their
-score without replacing existing deep-analysis results. Jobs scoring at least
-80 that have not been analyzed are selected (up to 25) and printed by the main
-flow; deep analysis is not run yet.
+score without replacing existing deep-analysis results. Deep analysis is not
+run yet.
+
+Running the main flow also generates `reports/review.html` and opens it in the
+default browser. The standalone page groups all saved opportunities into AUTO
+(80+), REVIEW (50-79), and REJECTED (<50), supports title/company search, saves
+AUTO and REVIEW selections in browser local storage, and exports selected jobs
+as `selected-jobs.json`.
 
 ## Usage
 

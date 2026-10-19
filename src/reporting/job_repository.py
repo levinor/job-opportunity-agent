@@ -4,6 +4,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+from jobs.url_cleaner import normalize_url
 from models.job_opportunity import JobOpportunity
 
 
@@ -36,6 +37,9 @@ class JobRepository:
             if job.job_id == job_id:
                 return job
         return None
+
+    def get_all_jobs(self) -> list[JobOpportunity]:
+        return self._read_jobs()
 
     def upsert(self, job: JobOpportunity) -> JobOpportunity:
         jobs = self._read_jobs()
@@ -191,6 +195,18 @@ class JobRepository:
         now: datetime,
     ) -> JobOpportunity:
         stored_job = records_by_id.get(job.job_id)
+        if stored_job is None and job.url:
+            # The LLM can vary fields like location between runs and change
+            # the hash, so the cleaned URL acts as a second identity.
+            url_key = normalize_url(job.url)
+            stored_job = next(
+                (
+                    record
+                    for record in records
+                    if record.url and normalize_url(record.url) == url_key
+                ),
+                None,
+            )
         if stored_job is None:
             job.first_seen = now
             job.last_seen = now

@@ -1,10 +1,11 @@
 import json
+import webbrowser
 
 from gmail.gmail_client import GmailClient
 from ai.openai_job_extractor import test
 from reporting.job_repository import JobRepository
 from jobs.job_scorer import JobScorer
-from services.job_selection_service import JobSelectionService
+from services.review_page_service import ReviewPageService
 
 
 with open(
@@ -17,7 +18,7 @@ with open(
 gmail = GmailClient()
 repository = JobRepository()
 scorer = JobScorer()
-selector = JobSelectionService(repository)
+review_page = ReviewPageService(repository)
 
 messages = gmail.get_messages(
     config["gmail"]["job_label"],
@@ -37,6 +38,5 @@ for message in messages:
 
     repository.save_many(jobs)
 
-print("Jobs selected for deep analysis:")
-for job in selector.select_for_deep_analysis():
-    print(f"{job.score} - {job.title}")
+review_page_path = review_page.generate_review_page()
+webbrowser.open(review_page_path.resolve().as_uri())
