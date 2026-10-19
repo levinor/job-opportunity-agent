@@ -18,9 +18,12 @@ messages = gmail.get_messages(
 
 for message in messages:
 
-    headers = gmail.get_message_headers(
-        message["id"]
-    )
+        email = gmail.get_email(
+            message["id"]
+        )
 
-    print(headers.get("From"))
-    print(headers.get("Subject"))
+        print(email.subject)
+
+        print(email.body[:1000])
+
+        print("-" * 50)

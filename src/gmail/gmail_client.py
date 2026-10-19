@@ -1,7 +1,13 @@
+import json
+import base64
+from bs4 import BeautifulSoup
+from jobs.text_cleaner import TextCleaner
+from bs4 import BeautifulSoup
+from models.email_model import Email
+
 from googleapiclient.discovery import build
 
 from auth.auth_manager import AuthManager
-
 
 class GmailClient:
 
@@ -73,3 +79,54 @@ class GmailClient:
             result[header["name"]] = header["value"]
 
         return result
+    
+    def get_email(
+        self,
+        message_id: str
+    ) -> Email:
+
+        msg = self.service.users().messages().get(
+            userId="me",
+            id=message_id,
+            format="full"
+        ).execute()
+
+        headers = msg["payload"]["headers"]
+
+        sender = ""
+        subject = ""
+
+        for header in headers:
+
+            if header["name"] == "From":
+                sender = header["value"]
+
+            if header["name"] == "Subject":
+                subject = header["value"]
+
+        body = ""
+
+        if "parts" in msg["payload"]:
+
+            for part in msg["payload"]["parts"]:
+
+                if part["mimeType"] == "text/plain":
+
+                    data = part["body"].get("data")
+                    if data:
+
+                        body = base64.urlsafe_b64decode(
+                            data
+                        ).decode(
+                            "utf-8",
+                            errors="ignore"
+                        )
+                        body = TextCleaner.clean(body)
+                        break
+
+        return Email(
+            message_id=message_id,
+            sender=sender,
+            subject=subject,
+            body=body
+        )
