@@ -3,6 +3,7 @@ import json
 from gmail.gmail_client import GmailClient
 from ai.openai_job_extractor import test
 from reporting.job_repository import JobRepository
+from jobs.job_scorer import JobScorer
 
 
 with open(
@@ -14,6 +15,7 @@ with open(
 
 gmail = GmailClient()
 repository = JobRepository()
+scorer = JobScorer()
 
 messages = gmail.get_messages(
     config["gmail"]["job_label"],
@@ -25,6 +27,10 @@ for message in messages:
         email = gmail.get_email(
             message["id"]
         )
-
+    
         jobs = test(email)
+        
+        for job in jobs:
+            job.score = scorer.score(job)
+
         repository.save_many(jobs)

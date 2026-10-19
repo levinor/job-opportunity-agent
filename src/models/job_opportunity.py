@@ -4,6 +4,8 @@ from dataclasses import dataclass
 @dataclass
 class JobOpportunity:
 
+    job_id: object
+
     source: str
 
     title: str
@@ -14,7 +16,7 @@ class JobOpportunity:
 
     salary: str | None = None
 
-    url: str | None = None
+    url: str | None = None    
 
     score: int | None = None
 
