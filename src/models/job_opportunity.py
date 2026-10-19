@@ -1,5 +1,19 @@
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
+
+
+class JobStatus(str, Enum):
+    DISCOVERED = "DISCOVERED"
+    SELECTED = "SELECTED"
+    # Reserved for the future asynchronous analysis queue; not used yet.
+    QUEUED_FOR_ANALYSIS = "QUEUED_FOR_ANALYSIS"
+    ANALYZING = "ANALYZING"
+    ANALYZED = "ANALYZED"
+    APPLIED = "APPLIED"
+    REJECTED = "REJECTED"
+    # Reviewed by the user, who decided not to send it to AI.
+    REVIEWED_OUT = "REVIEWED_OUT"
 
 
 @dataclass
@@ -27,8 +41,4 @@ class JobOpportunity:
 
     last_seen: datetime | None = None
 
-    deep_analyzed: bool = False
-
-    deep_score: int | None = None
-
-    deep_summary: str | None = None
+    status: JobStatus = JobStatus.DISCOVERED

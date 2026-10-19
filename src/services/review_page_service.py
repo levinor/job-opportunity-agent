@@ -1,34 +1,40 @@
 import html
+import json
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from models.job_opportunity import JobOpportunity
-from reporting.job_repository import JobRepository
+from services.dashboard_state_service import DashboardStateService
+from services.page_utils import safe_http_url
 
 
 class ReviewPageService:
 
+    # Private artifact: reports/ is git-ignored and must not be published.
     OUTPUT_FILE = Path("reports/review.html")
 
-    def __init__(self, repository: JobRepository) -> None:
-        self.repository = repository
+    COMPLETE_ENDPOINT = "/review/complete"
 
-    def generate_review_page(self) -> Path:
-        jobs = self.repository.get_all_jobs()
+    def __init__(self, dashboard: DashboardStateService) -> None:
+        self.dashboard = dashboard
+
+    def render_review_page(self) -> str:
+        # Only jobs awaiting a human decision are ever reviewed.
+        jobs = self.dashboard.get_discovered_jobs()
         auto_jobs = self._jobs_for_score(jobs, minimum=80)
         review_jobs = self._jobs_for_score(jobs, minimum=50, maximum=79)
         rejected_jobs = self._jobs_for_score(jobs, maximum=49)
 
-        self.OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-        self.OUTPUT_FILE.write_text(
-            self._render_page(
-                len(jobs),
-                auto_jobs,
-                review_jobs,
-                rejected_jobs,
-            ),
-            encoding="utf-8",
+        return self._render_page(
+            len(jobs),
+            auto_jobs,
+            review_jobs,
+            rejected_jobs,
+            self.COMPLETE_ENDPOINT,
         )
+
+    def generate_review_page(self) -> Path:
+        self.OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        self.OUTPUT_FILE.write_text(self.render_review_page(), encoding="utf-8")
         return self.OUTPUT_FILE
 
     @staticmethod
@@ -63,7 +69,10 @@ class ReviewPageService:
         auto_jobs: list[JobOpportunity],
         review_jobs: list[JobOpportunity],
         rejected_jobs: list[JobOpportunity],
+        persist_endpoint: str | None,
     ) -> str:
+        endpoint_json = json.dumps(persist_endpoint).replace("</", "<\\/")
+        send_disabled = " disabled" if total_jobs == 0 else ""
         return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -145,6 +154,10 @@ class ReviewPageService:
       border-radius: 12px;
     }}
     .selected-count {{ color: #3730a3; font-weight: 600; }}
+    .save-status {{ margin-right: auto; color: #475467; font-size: 13px; }}
+    .save-status.success {{ color: #15803d; font-weight: 600; }}
+    .save-status.error {{ color: #b42318; }}
+    button:disabled {{ opacity: .6; cursor: not-allowed; }}
     .section-heading {{
       display: flex;
       align-items: center;
@@ -192,11 +205,11 @@ class ReviewPageService:
 <body>
   <header>
     <h1>Job opportunity review</h1>
-    <p>Review the scored opportunities and choose candidates for future AI analysis.</p>
+    <p>Only new opportunities awaiting your decision are listed. Unchecked jobs are dismissed for good.</p>
   </header>
   <main>
     <div class="summary" aria-label="Opportunity totals">
-      <div class="metric"><strong>{total_jobs}</strong><span>Total jobs</span></div>
+      <div class="metric"><strong>{total_jobs}</strong><span>Pending jobs</span></div>
       <div class="metric auto"><strong>{len(auto_jobs)}</strong><span>AUTO candidates</span></div>
       <div class="metric review"><strong>{len(review_jobs)}</strong><span>REVIEW candidates</span></div>
       <div class="metric rejected"><strong>{len(rejected_jobs)}</strong><span>REJECTED candidates</span></div>
@@ -208,52 +221,76 @@ class ReviewPageService:
     {cls._render_section("🤔 Revisión manual", "review", review_jobs, checked=False)}
     <div class="send-bar">
       <span id="selected-count" class="selected-count"></span>
-      <button id="export-selected" type="button">Send to AI</button>
+      <span id="save-status" class="save-status" role="status"></span>
+      <button id="send-to-ai" type="button"{send_disabled}>Send to AI</button>
     </div>
     {cls._render_section("❌ Descartadas", "rejected", rejected_jobs, checked=False)}
   </main>
   <script>
     (() => {{
-      const storageKey = "job-opportunity-review-selection-v1";
-      const checkboxes = Array.from(document.querySelectorAll(".job-select"));
+      const completeEndpoint = {endpoint_json};
+      const storageKey = "job-opportunity-review-selection-v2";
+      const checkboxes = Array.from(document.querySelectorAll(".job-select:not(:disabled)"));
+      const selectedCount = document.getElementById("selected-count");
+      const saveStatus = document.getElementById("save-status");
 
-      const readSelection = () => {{
+      const readDraft = () => {{
         try {{
           const saved = JSON.parse(localStorage.getItem(storageKey) || "{{}}");
           return saved && typeof saved === "object" ? saved : {{}};
         }} catch (error) {{
-          console.warn("Could not restore saved job selections.", error);
+          console.warn("Could not restore the draft selection.", error);
           return {{}};
         }}
       }};
 
-      const saveSelection = () => {{
-        const selection = {{}};
+      const writeDraft = () => {{
+        const draft = {{}};
         checkboxes.forEach((checkbox) => {{
-          selection[checkbox.dataset.jobId] = checkbox.checked;
+          draft[checkbox.dataset.jobId] = checkbox.checked;
         }});
         try {{
-          localStorage.setItem(storageKey, JSON.stringify(selection));
+          localStorage.setItem(storageKey, JSON.stringify(draft));
         }} catch (error) {{
-          console.warn("Could not save job selections.", error);
+          console.warn("Could not save the draft selection.", error);
         }}
       }};
 
-      const savedSelection = readSelection();
-      const selectedCount = document.getElementById("selected-count");
+      const clearDraft = () => {{
+        try {{
+          localStorage.removeItem(storageKey);
+        }} catch (error) {{
+          console.warn("Could not clear the draft selection.", error);
+        }}
+      }};
+
       const updateSelectedCount = () => {{
         const total = checkboxes.filter((checkbox) => checkbox.checked).length;
         selectedCount.textContent = `${{total}} selected`;
       }};
 
+      // Body accepted by POST /review/complete: every job on the page was
+      // reviewed, and the checked ones are sent to AI.
+      const reviewPayload = () => ({{
+        selected: checkboxes.filter((checkbox) => checkbox.checked).map((checkbox) => checkbox.dataset.jobId),
+        reviewed: Array.from(document.querySelectorAll(".job-card")).map((card) => card.dataset.jobId)
+      }});
+
+      const setStatus = (message, kind = "") => {{
+        saveStatus.textContent = message;
+        saveStatus.className = kind ? `save-status ${{kind}}` : "save-status";
+      }};
+
+      const draft = readDraft();
       checkboxes.forEach((checkbox) => {{
         const jobId = checkbox.dataset.jobId;
-        if (Object.prototype.hasOwnProperty.call(savedSelection, jobId)) {{
-          checkbox.checked = savedSelection[jobId] === true;
+        if (Object.prototype.hasOwnProperty.call(draft, jobId)) {{
+          checkbox.checked = draft[jobId] === true;
         }}
         checkbox.addEventListener("change", () => {{
-          saveSelection();
+          writeDraft();
           updateSelectedCount();
+          setStatus("");
         }});
       }});
       updateSelectedCount();
@@ -266,22 +303,45 @@ class ReviewPageService:
         }});
       }});
 
-      document.getElementById("export-selected").addEventListener("click", () => {{
-        const selected = checkboxes
-          .filter((checkbox) => checkbox.checked)
-          .map((checkbox) => ({{
-            job_id: checkbox.dataset.jobId,
-            title: checkbox.dataset.title,
-            company: checkbox.dataset.company || null,
-            score: Number(checkbox.dataset.score)
-          }}));
-        const blob = new Blob([JSON.stringify(selected, null, 2)], {{ type: "application/json" }});
-        const downloadUrl = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = downloadUrl;
-        link.download = "selected-jobs.json";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      const sendButton = document.getElementById("send-to-ai");
+      sendButton.addEventListener("click", async () => {{
+        if (sendButton.disabled) {{
+          return;
+        }}
+
+        const payload = reviewPayload();
+        const dismissed = payload.reviewed.length - payload.selected.length;
+        const confirmed = window.confirm(
+          `Send ${{payload.selected.length}} job(s) to AI and permanently dismiss ${{dismissed}} other job(s)?`
+        );
+        if (!confirmed) {{
+          return;
+        }}
+
+        sendButton.disabled = true;
+        setStatus("Processing...");
+        try {{
+          const response = await fetch(completeEndpoint, {{
+            method: "POST",
+            headers: {{ "Content-Type": "application/json" }},
+            body: JSON.stringify(payload)
+          }});
+          if (!response.ok) {{
+            throw new Error(`HTTP ${{response.status}}`);
+          }}
+          clearDraft();
+          checkboxes.forEach((checkbox) => {{ checkbox.disabled = true; }});
+          setStatus("Review saved successfully.", "success");
+        }} catch (error) {{
+          console.warn("Could not save the review.", error);
+          sendButton.disabled = false;
+          setStatus(
+            window.location.protocol === "file:"
+              ? "Open this page from the running API (/review) to save the review."
+              : "Could not save the review. Try again.",
+            "error"
+          );
+        }}
       }});
     }})();
   </script>
@@ -329,12 +389,11 @@ class ReviewPageService:
             checked_attribute = " checked" if checked else ""
             checkbox = (
                 f'<input class="job-select" type="checkbox" aria-label="Select {title}" '
-                f'data-job-id="{job_id}" data-title="{title}" data-company="{company}" '
-                f'data-score="{score}"{checked_attribute}>'
+                f'data-job-id="{job_id}"{checked_attribute}>'
             )
 
         title_content = title
-        safe_url = cls._safe_http_url(job.url)
+        safe_url = safe_http_url(job.url)
         if safe_url is not None:
             title_content = (
                 f'<a href="{html.escape(safe_url, quote=True)}" '
@@ -349,7 +408,7 @@ class ReviewPageService:
         if company:
             details.append(f'<p class="job-company">{company}</p>')
         detail_content = "".join(details)
-        return f"""<article class="job-card" data-title="{title}" data-company="{company}">
+        return f"""<article class="job-card" data-job-id="{job_id}" data-title="{title}" data-company="{company}">
         {checkbox}
         <div class="job-content">
           <h3 class="job-title">{title_content}</h3>
@@ -357,12 +416,3 @@ class ReviewPageService:
         </div>
         <span class="score {score_class}">Score {score}</span>
       </article>"""
-
-    @staticmethod
-    def _safe_http_url(url: str | None) -> str | None:
-        if not url:
-            return None
-        parsed = urlsplit(url)
-        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-            return None
-        return url

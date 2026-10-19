@@ -5,3 +5,8 @@ token.json
 __pycache__/
 *.pyc
 data/*.csv
+data/*.migrated
+data/*.db
+data/*.db-*
+reports/*
+!reports/.gitkeep

@@ -1,242 +1,204 @@
-import csv
-import os
-import tempfile
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
 
 from jobs.url_cleaner import normalize_url
-from models.job_opportunity import JobOpportunity
+from models.job_opportunity import JobOpportunity, JobStatus
+from reporting import database
+
+_COLUMNS = (
+    "job_id, source, title, company, location, salary, score, url, "
+    "extraction_source, first_seen, last_seen, status"
+)
+
+# Highest score first; unscored jobs last; ties keep insertion order.
+_BEST_FIRST = "ORDER BY COALESCE(score, -1) DESC, rowid"
 
 
 class JobRepository:
 
-    FILE = "data/jobs.csv"
-
-    FIELDS = [
-        "job_id",
-        "source",
-        "title",
-        "company",
-        "location",
-        "salary",
-        "score",
-        "url",
-        "extraction_source",
-        "first_seen",
-        "last_seen",
-        "deep_analyzed",
-        "deep_score",
-        "deep_summary",
-    ]
+    def __init__(self, db_path: str = database.DEFAULT_DB_FILE) -> None:
+        self.db_path = db_path
 
     def exists(self, job_id: str) -> bool:
         return self.get_by_job_id(job_id) is not None
 
     def get_by_job_id(self, job_id: str) -> JobOpportunity | None:
-        for job in self._read_jobs():
-            if job.job_id == job_id:
-                return job
-        return None
+        with database.reader(self.db_path) as connection:
+            row = connection.execute(
+                f"SELECT {_COLUMNS} FROM jobs WHERE job_id = ?",
+                (str(job_id),),
+            ).fetchone()
+        return self._job_from_row(row) if row else None
 
     def get_all_jobs(self) -> list[JobOpportunity]:
-        return self._read_jobs()
+        with database.reader(self.db_path) as connection:
+            rows = connection.execute(
+                f"SELECT {_COLUMNS} FROM jobs ORDER BY rowid"
+            ).fetchall()
+        return [self._job_from_row(row) for row in rows]
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Hold the write lock across a read-decide-write sequence."""
+        with database.transaction(self.db_path):
+            yield
 
     def upsert(self, job: JobOpportunity) -> JobOpportunity:
-        jobs = self._read_jobs()
-        jobs_by_id = {existing.job_id: existing for existing in jobs}
-        stored_job = self._upsert_job(
-            job,
-            jobs,
-            jobs_by_id,
-            datetime.now().astimezone(),
-        )
-        self._write_jobs(jobs)
-        return stored_job
+        with database.transaction(self.db_path) as connection:
+            return self._upsert_job(
+                connection,
+                job,
+                self._url_index(connection),
+                datetime.now().astimezone(),
+            )
 
     def save_many(self, jobs: list[JobOpportunity]) -> None:
-        records = self._read_jobs()
-        records_by_id = {job.job_id: job for job in records}
-        now = datetime.now().astimezone()
-
-        for job in jobs:
-            self._upsert_job(job, records, records_by_id, now)
-
-        self._write_jobs(records)
+        with database.transaction(self.db_path) as connection:
+            url_index = self._url_index(connection)
+            now = datetime.now().astimezone()
+            for job in jobs:
+                self._upsert_job(connection, job, url_index, now)
 
     def get_top_jobs(
         self,
         limit: int = 25,
         min_score: int = 80,
     ) -> list[JobOpportunity]:
-        jobs = [
-            job
-            for job in self._read_jobs()
-            if job.score is not None and job.score >= min_score
-        ]
-        jobs.sort(
-            key=lambda job: job.score if job.score is not None else -1,
-            reverse=True,
-        )
-        return jobs[:max(0, limit)]
+        with database.reader(self.db_path) as connection:
+            rows = connection.execute(
+                f"SELECT {_COLUMNS} FROM jobs "
+                f"WHERE score IS NOT NULL AND score >= ? {_BEST_FIRST} LIMIT ?",
+                (min_score, max(0, limit)),
+            ).fetchall()
+        return [self._job_from_row(row) for row in rows]
 
-    def get_jobs_pending_analysis(
+    def get_by_status(
         self,
-        limit: int = 25,
+        status: JobStatus,
+        limit: int | None = None,
     ) -> list[JobOpportunity]:
-        jobs = [
-            job
-            for job in self._read_jobs()
-            if job.score is not None
-            and job.score >= 80
-            and not job.deep_analyzed
-        ]
-        jobs.sort(
-            key=lambda job: job.score if job.score is not None else -1,
-            reverse=True,
-        )
-        return jobs[:max(0, limit)]
+        # SQLite treats a negative LIMIT as "no limit".
+        sql_limit = -1 if limit is None else max(0, limit)
+        with database.reader(self.db_path) as connection:
+            rows = connection.execute(
+                f"SELECT {_COLUMNS} FROM jobs WHERE status = ? {_BEST_FIRST} LIMIT ?",
+                (JobStatus(status).value, sql_limit),
+            ).fetchall()
+        return [self._job_from_row(row) for row in rows]
 
-    def mark_analyzed(
-        self,
-        job_id: str,
-        deep_score: int | None,
-        deep_summary: str | None,
-    ) -> None:
-        jobs = self._read_jobs()
-        for job in jobs:
-            if job.job_id == job_id:
-                job.deep_analyzed = True
-                job.deep_score = deep_score
-                job.deep_summary = deep_summary
-                self._write_jobs(jobs)
-                return
+    def get_selected_jobs(self, limit: int | None = None) -> list[JobOpportunity]:
+        return self.get_by_status(JobStatus.SELECTED, limit)
 
-        raise KeyError(f"Job '{job_id}' was not found.")
+    def get_analyzed_jobs(self, limit: int | None = None) -> list[JobOpportunity]:
+        return self.get_by_status(JobStatus.ANALYZED, limit)
 
-    def _read_jobs(self) -> list[JobOpportunity]:
-        path = Path(self.FILE)
-        if not path.exists():
-            return []
+    def update_status(self, job_id: str, status: JobStatus) -> None:
+        self.update_statuses({job_id: status})
 
-        with path.open(newline="", encoding="utf-8") as file:
-            return [
-                self._job_from_row(row)
-                for row in csv.DictReader(file)
+    def update_statuses(self, changes: dict[str, JobStatus]) -> None:
+        with database.transaction(self.db_path) as connection:
+            missing = [
+                job_id
+                for job_id in changes
+                if connection.execute(
+                    "SELECT 1 FROM jobs WHERE job_id = ?", (str(job_id),)
+                ).fetchone()
+                is None
             ]
+            if missing:
+                raise KeyError(f"Jobs not found: {', '.join(map(str, missing))}")
 
-    def _write_jobs(self, jobs: list[JobOpportunity]) -> None:
-        path = Path(self.FILE)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp_path: str | None = None
-
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                newline="",
-                encoding="utf-8",
-                dir=path.parent,
-                delete=False,
-            ) as file:
-                temp_path = file.name
-                writer = csv.DictWriter(file, fieldnames=self.FIELDS)
-                writer.writeheader()
-                writer.writerows(self._row_from_job(job) for job in jobs)
-
-            if temp_path is None:
-                raise RuntimeError("Failed to create a temporary CSV file.")
-            os.replace(temp_path, path)
-        finally:
-            if temp_path is not None and os.path.exists(temp_path):
-                os.unlink(temp_path)
+            connection.executemany(
+                "UPDATE jobs SET status = ? WHERE job_id = ?",
+                [
+                    (JobStatus(status).value, str(job_id))
+                    for job_id, status in changes.items()
+                ],
+            )
 
     @staticmethod
-    def _job_from_row(row: dict[str, str | None]) -> JobOpportunity:
-        first_seen = row.get("first_seen") or None
-        last_seen = row.get("last_seen") or None
-        deep_analyzed = row.get("deep_analyzed") or ""
-
-        return JobOpportunity(
-            job_id=row["job_id"] or "",
-            source=row.get("source") or "",
-            title=row.get("title") or "",
-            company=row.get("company") or None,
-            location=row.get("location") or None,
-            salary=row.get("salary") or None,
-            score=JobRepository._parse_optional_int(row.get("score")),
-            url=row.get("url") or None,
-            extraction_source=row.get("extraction_source") or "llm",
-            first_seen=datetime.fromisoformat(first_seen) if first_seen else None,
-            last_seen=datetime.fromisoformat(last_seen) if last_seen else None,
-            deep_analyzed=JobRepository._parse_bool(deep_analyzed),
-            deep_score=JobRepository._parse_optional_int(row.get("deep_score")),
-            deep_summary=row.get("deep_summary") or None,
+    def _url_index(connection: sqlite3.Connection) -> dict[str, str]:
+        # The LLM can vary fields like location between runs and change the
+        # hash, so the cleaned URL acts as a second identity.
+        index: dict[str, str] = {}
+        rows = connection.execute(
+            "SELECT job_id, url FROM jobs WHERE url IS NOT NULL AND url != '' "
+            "ORDER BY rowid"
         )
+        for row in rows:
+            index.setdefault(normalize_url(row["url"]), row["job_id"])
+        return index
 
-    @staticmethod
-    def _parse_optional_int(value: str | None) -> int | None:
-        if value is None or value == "":
-            return None
-        return int(value)
-
-    @staticmethod
-    def _parse_bool(value: str) -> bool:
-        normalized = value.lower()
-        if normalized in ("", "false"):
-            return False
-        if normalized == "true":
-            return True
-        raise ValueError(f"Invalid boolean value in jobs.csv: {value!r}")
-
-    @staticmethod
+    @classmethod
     def _upsert_job(
+        cls,
+        connection: sqlite3.Connection,
         job: JobOpportunity,
-        records: list[JobOpportunity],
-        records_by_id: dict[object, JobOpportunity],
+        url_index: dict[str, str],
         now: datetime,
     ) -> JobOpportunity:
-        stored_job = records_by_id.get(job.job_id)
-        if stored_job is None and job.url:
-            # The LLM can vary fields like location between runs and change
-            # the hash, so the cleaned URL acts as a second identity.
-            url_key = normalize_url(job.url)
-            stored_job = next(
-                (
-                    record
-                    for record in records
-                    if record.url and normalize_url(record.url) == url_key
-                ),
-                None,
-            )
-        if stored_job is None:
+        job_id = str(job.job_id)
+        stored_id = None
+        if connection.execute(
+            "SELECT 1 FROM jobs WHERE job_id = ?", (job_id,)
+        ).fetchone():
+            stored_id = job_id
+        elif job.url:
+            stored_id = url_index.get(normalize_url(job.url))
+
+        if stored_id is None:
             job.first_seen = now
             job.last_seen = now
-            job.deep_analyzed = False
-            job.deep_score = None
-            job.deep_summary = None
-            records.append(job)
-            records_by_id[job.job_id] = job
+            job.status = JobStatus.DISCOVERED
+            connection.execute(
+                f"INSERT INTO jobs ({_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    job_id,
+                    job.source or "",
+                    job.title or "",
+                    job.company,
+                    job.location,
+                    job.salary,
+                    job.score,
+                    job.url,
+                    job.extraction_source,
+                    now.isoformat(),
+                    now.isoformat(),
+                    job.status.value,
+                ),
+            )
+            if job.url:
+                url_index.setdefault(normalize_url(job.url), job_id)
             return job
 
-        stored_job.last_seen = now
-        if stored_job.score != job.score:
-            stored_job.score = job.score
-        return stored_job
+        # Existing job: only last_seen and score change; status and any
+        # previous analysis are preserved.
+        connection.execute(
+            "UPDATE jobs SET last_seen = ?, score = ? WHERE job_id = ?",
+            (now.isoformat(), job.score, stored_id),
+        )
+        row = connection.execute(
+            f"SELECT {_COLUMNS} FROM jobs WHERE job_id = ?", (stored_id,)
+        ).fetchone()
+        return cls._job_from_row(row)
 
     @staticmethod
-    def _row_from_job(job: JobOpportunity) -> dict[str, str | int | None]:
-        return {
-            "job_id": str(job.job_id),
-            "source": job.source,
-            "title": job.title,
-            "company": job.company,
-            "location": job.location,
-            "salary": job.salary,
-            "score": job.score,
-            "url": job.url,
-            "extraction_source": job.extraction_source,
-            "first_seen": job.first_seen.isoformat() if job.first_seen else None,
-            "last_seen": job.last_seen.isoformat() if job.last_seen else None,
-            "deep_analyzed": job.deep_analyzed,
-            "deep_score": job.deep_score,
-            "deep_summary": job.deep_summary,
-        }
+    def _job_from_row(row: sqlite3.Row) -> JobOpportunity:
+        first_seen = row["first_seen"]
+        last_seen = row["last_seen"]
+        return JobOpportunity(
+            job_id=row["job_id"],
+            source=row["source"],
+            title=row["title"],
+            company=row["company"],
+            location=row["location"],
+            salary=row["salary"],
+            score=row["score"],
+            url=row["url"],
+            extraction_source=row["extraction_source"],
+            first_seen=datetime.fromisoformat(first_seen) if first_seen else None,
+            last_seen=datetime.fromisoformat(last_seen) if last_seen else None,
+            status=JobStatus(row["status"]),
+        )
