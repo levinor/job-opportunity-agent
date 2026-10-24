@@ -7,7 +7,7 @@ Creating an IA agent to review job opportunity emails from Gmail account
 job-opportunity-agent/
 ├── run.py             # single entry point: API + sync + pages + browser
 ├── sync.py            # Gmail -> extract -> score -> persist (future scheduled use)
-├── analyze.py         # placeholder for the future AI analysis process
+├── analyze.py         # deep analysis of SELECTED jobs (fetch page + OpenAI)
 ├── migrate.py         # imports legacy CSV files into SQLite (also automatic)
 ├── src/api/           # minimal FastAPI backend (review + analysis pages, review API)
 ├── src/services/      # sync, selection, dashboard state, page and analysis services
@@ -20,8 +20,8 @@ job-opportunity-agent/
 
 ## Storage
 
-All data lives in `data/job_opportunities.db` (SQLite, tables `jobs` and
-`analysis`). `JobRepository` and `AnalysisRepository` keep their public API;
+All data lives in `data/job_opportunities.db` (SQLite, tables `jobs`, `analysis`
+and `processed_emails`). `JobRepository` and `AnalysisRepository` keep their public API;
 write sequences use `BEGIN IMMEDIATE` transactions (`repository.transaction()`),
 so the API and a sync running at the same time cannot lose updates.
 
@@ -36,7 +36,7 @@ data and is git-ignored.
 Each job in the `jobs` table has a persistent `status`:
 
 ```
-DISCOVERED -> SELECTED -> ANALYZED -> APPLIED | REJECTED
+DISCOVERED -> SELECTED -> ANALYZING -> ANALYZED -> APPLIED | REJECTED
 DISCOVERED -> REVIEWED_OUT
 ```
 
@@ -45,11 +45,17 @@ DISCOVERED -> REVIEWED_OUT
 - `REVIEWED_OUT`: the user reviewed the job and decided not to send it to AI.
   It never shows up in the review page again.
 - The review page lists **only** `DISCOVERED` jobs.
-- The analysis page lists **only** `ANALYZED` jobs, ordered by `deep_score` desc
-  (Apply / Reject buttons are visual placeholders for now).
+- "Analyze Selected" (review page) or `python analyze.py` runs, synchronously and
+  one by one, for every `SELECTED` job: `ANALYZING` -> download the offer URL
+  (`JobDescriptionFetcher`, requests + BeautifulSoup) -> `OpenAIJobAnalyzer` ->
+  save in `analysis` -> `ANALYZED`. If a job fails (page not downloadable, login
+  wall, OpenAI error) it goes back to `SELECTED` and the rest continue. It can
+  take several minutes; there is no queue or progress. Needs `OPENAI_API_KEY`;
+  the model comes from `ai.model` in `src/config/config.json`.
+- The analysis page (`/analysis`) lists **only** `ANALYZED` jobs, ordered by
+  `deep_score` desc (Apply / Reject buttons are visual placeholders for now).
 - Analyses live in the `analysis` table (one row per `job_id`), managed by
-  `AnalysisRepository`. `OpenAIJobAnalyzer` is a placeholder: no OpenAI analysis
-  is implemented yet.
+  `AnalysisRepository`.
 
 ## Usage
 
@@ -60,14 +66,30 @@ python run.py
 ```
 
 `run.py` starts the FastAPI backend on `127.0.0.1:8000` (unless it is already
-running), runs the Gmail sync, regenerates `reports/*.html` and opens
-`http://127.0.0.1:8000/review`. A failing sync is reported but does not prevent
-reviewing the stored jobs. Options: `--no-sync`, `--no-browser`. Press Ctrl+C to
-stop the API.
+running), regenerates `reports/*.html` and opens `http://127.0.0.1:8000/review`
+immediately. The Gmail sync then runs in a background thread; refresh the page to
+see the new jobs. A failing sync is only reported and does not affect the stored
+jobs. Options: `--no-sync`, `--no-browser`. Press Ctrl+C to stop the API.
+
+### Incremental sync
+
+Every processed Gmail message is stored in the `processed_emails` table
+(`message_id`, `processed_at`). A sync lists the label's message ids (cheap, no
+bodies), ignores the ones already stored and only downloads/extracts the new ones.
+Each email's jobs and its `message_id` are committed in one transaction, so an
+email is either fully processed or retried next run (e.g. after an OpenAI error).
+`gmail.max_results` in `config.json` is the maximum number of **new** emails
+processed per run (newest first); any remainder is picked up by the next run.
+
+Each successfully processed email is also marked as **read** in Gmail (the
+`UNREAD` label is removed), so the label's unread counter empties. Failed emails
+stay unread. This needs the `gmail.modify` scope: regenerate the token once with
+`python getToken.py` from `src/auth/` (replace `src/auth/token.json`). With the
+old read-only token the sync still works and just reports that marking failed.
 
 ```
 python sync.py      # only Gmail -> extract -> score -> persist
-python analyze.py   # placeholder: lists SELECTED jobs, no AI call yet
+python analyze.py   # analyze SELECTED jobs (same process as "Analyze Selected")
 ```
 
 Pages are served by the API so that "Send to AI" can call the real endpoint on

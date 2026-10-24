@@ -39,6 +39,11 @@ CREATE TABLE IF NOT EXISTS analysis (
     responsibilities TEXT NOT NULL DEFAULT '[]',
     analysis_version TEXT NOT NULL DEFAULT '1'
 );
+
+CREATE TABLE IF NOT EXISTS processed_emails (
+    message_id   TEXT PRIMARY KEY,
+    processed_at TEXT NOT NULL
+);
 """
 
 _local = threading.local()

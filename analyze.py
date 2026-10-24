@@ -1,7 +1,7 @@
-"""Analysis entry point (placeholder for the next iteration).
+"""Deep analysis of SELECTED jobs.
 
-Future flow: SELECTED -> QUEUED_FOR_ANALYSIS -> ANALYZING -> ANALYZED using
-OpenAIJobAnalyzer. No OpenAI call is made yet.
+SELECTED -> ANALYZING -> ANALYZED (back to SELECTED if a job fails).
+Synchronous and sequential: it can take several minutes.
 """
 import os
 import sys
@@ -11,14 +11,18 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 os.chdir(ROOT)
 
-from reporting.job_repository import JobRepository  # noqa: E402
-from services.job_selection_service import JobSelectionService  # noqa: E402
+from services.job_analysis_runner import AnalysisRunResult, build_runner  # noqa: E402
+
+
+def run_analysis() -> AnalysisRunResult:
+    return build_runner().run()
 
 
 def main() -> int:
-    pending = JobSelectionService(JobRepository()).select_for_deep_analysis()
-    print(f"{len(pending)} selected job(s) waiting for deep analysis.")
-    print("AI analysis is not implemented yet; nothing was changed.")
+    result = run_analysis()
+    print(f"Analyzed: {result.analyzed}")
+    for title, reason in result.failed:
+        print(f"Failed (back to SELECTED): {title} - {reason}")
     return 0
 
 

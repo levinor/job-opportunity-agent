@@ -9,4 +9,6 @@ data/*.migrated
 data/*.db
 data/*.db-*
 reports/*
+debug/
 !reports/.gitkeep
+data/job_opportunities.db.bak

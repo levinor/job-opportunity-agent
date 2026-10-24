@@ -14,23 +14,42 @@ os.chdir(ROOT)
 from gmail.gmail_client import GmailClient  # noqa: E402
 from jobs.job_scorer import JobScorer  # noqa: E402
 from reporting.job_repository import JobRepository  # noqa: E402
-from services.job_sync_service import JobSyncService  # noqa: E402
+from services.job_sync_service import JobSyncService, SyncResult  # noqa: E402
 
 
-def run_sync() -> int:
+def run_sync(on_progress=None, on_step=None) -> SyncResult:
     with open("src/config/config.json", encoding="utf-8") as f:
         config = json.load(f)
 
     service = JobSyncService(GmailClient(), JobRepository(), JobScorer())
+    # max_results is the cap of NEW emails per run; older ones wait for the next.
     return service.sync(
         config["gmail"]["job_label"],
         config["gmail"]["max_results"],
+        on_progress,
+        on_step=on_step,
     )
 
 
+def describe(result: SyncResult) -> str:
+    text = (
+        f"Sync finished: {result.new_emails} new email(s), {result.jobs} job(s) "
+        f"extracted, {result.skipped} already processed"
+    )
+    if result.failed:
+        text += f", {len(result.failed)} failed (retried next run)"
+    if result.pending:
+        text += f", {result.pending} new email(s) left for the next run"
+    if result.mark_read_error:
+        text += (
+            ". Emails could not be marked as read; regenerate the Gmail token "
+            f"with python src/auth/getToken.py ({result.mark_read_error})"
+        )
+    return text + "."
+
+
 def main() -> None:
-    processed = run_sync()
-    print(f"Sync finished: {processed} jobs processed.")
+    print(describe(run_sync(print)))
 
 
 if __name__ == "__main__":

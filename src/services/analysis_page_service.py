@@ -91,6 +91,7 @@ class AnalysisPageService:
     .card-header a {{ color: #253b80; text-decoration: none; }}
     .card-header a:hover {{ text-decoration: underline; }}
     .company {{ margin: 0; color: #475467; font-weight: 600; }}
+    .job-id {{ margin: 4px 0 0; color: #667085; font-size: 12px; }}
     .score {{
       padding: 6px 12px;
       border-radius: 999px;
@@ -124,6 +125,7 @@ class AnalysisPageService:
   <header>
     <h1>Job analysis</h1>
     <p>Deep analysis results, ordered by deep score.</p>
+    <p><a href="/review" style="color:#fff;font-weight:600;text-decoration:underline">Back to review</a></p>
   </header>
   <main>{cards}</main>
 </body>
@@ -134,6 +136,12 @@ class AnalysisPageService:
     def _render_card(cls, job: JobOpportunity, analysis: JobAnalysis) -> str:
         title = html.escape(job.title)
         safe_url = safe_http_url(job.url)
+        original_link = ""
+        if safe_url is not None:
+            original_link = (
+                f'<a href="{html.escape(safe_url, quote=True)}" '
+                f'target="_blank" rel="noopener noreferrer">Original job offer</a>'
+            )
         if safe_url is not None:
             title = (
                 f'<a href="{html.escape(safe_url, quote=True)}" '
@@ -154,12 +162,14 @@ class AnalysisPageService:
     <div class="card-header">
       <div>
         <h2>{title}</h2>
-        <p class="company">{html.escape(job.company or "")}</p>
+        <p class="company">{html.escape(job.company or "")} · {html.escape(job.location or "")}</p>
+        <p class="job-id">job_id: <code>{html.escape(str(job.job_id))}</code></p>
       </div>
       <span class="score">Deep score {score}</span>
     </div>
     <p class="summary">{summary}</p>
     <div class="columns">{columns}</div>
+    <p>{original_link}</p>
     <div class="actions">
       <button type="button" disabled title="Not available yet">Apply</button>
       <button type="button" disabled title="Not available yet">Reject</button>

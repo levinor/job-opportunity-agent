@@ -1,9 +1,10 @@
 """Single entry point: python run.py
 
 1. Starts the FastAPI backend (unless it is already running).
-2. Runs the Gmail sync (JobSyncService).
-3. Regenerates the pages under reports/.
-4. Opens http://127.0.0.1:8000/review in the browser.
+2. Regenerates the pages under reports/ and opens
+   http://127.0.0.1:8000/review in the browser right away.
+3. Runs the incremental Gmail sync in a background thread; refresh the page
+   to see the new jobs.
 """
 import argparse
 import json
@@ -60,16 +61,29 @@ def start_server() -> tuple[uvicorn.Server, threading.Thread]:
     return server, thread
 
 
-def run_sync_safely() -> None:
-    # A failed sync (credentials, network) must not block reviewing the
-    # jobs that are already stored.
-    try:
-        from sync import run_sync
+def sync_in_background() -> threading.Thread:
+    # Runs while the dashboard is already open. A failed sync (credentials,
+    # network) is only reported: the stored jobs stay reviewable, and every
+    # email is committed on its own, so stopping midway loses nothing.
+    def work() -> None:
+        from services.sync_status import sync_status
 
-        processed = run_sync()
-        print(f"Sync finished: {processed} jobs processed.")
-    except Exception as error:
-        print(f"Sync failed ({type(error).__name__}: {error}); continuing with stored jobs.")
+        sync_status.start()
+        try:
+            from sync import describe, run_sync
+
+            text = describe(run_sync(print, sync_status.step))
+            sync_status.finish(text)
+            print(text)
+            print("Refresh the page to see new jobs.")
+        except Exception as error:
+            text = f"Sync failed ({type(error).__name__}: {error}); stored jobs are unaffected."
+            sync_status.fail(text)
+            print(text)
+
+    thread = threading.Thread(target=work, name="gmail-sync", daemon=True)
+    thread.start()
+    return thread
 
 
 def regenerate_pages() -> None:
@@ -98,13 +112,18 @@ def main() -> int:
         print(f"API already running on {BASE_URL}")
 
     if not args.no_sync:
-        run_sync_safely()
+        print("Gmail sync running in the background...")
     regenerate_pages()
     if not args.no_browser:
         webbrowser.open(REVIEW_URL)
     print(f"Review page: {REVIEW_URL}")
 
+    sync_thread = None if args.no_sync else sync_in_background()
+
     if server is None or thread is None:
+        # The API belongs to another process; just wait for our own sync.
+        if sync_thread is not None:
+            sync_thread.join()
         return 0
 
     print("Press Ctrl+C to stop the API.")

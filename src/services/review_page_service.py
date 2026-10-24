@@ -30,6 +30,7 @@ class ReviewPageService:
             review_jobs,
             rejected_jobs,
             self.COMPLETE_ENDPOINT,
+            len(self.dashboard.get_selected_jobs()),
         )
 
     def generate_review_page(self) -> Path:
@@ -70,9 +71,11 @@ class ReviewPageService:
         review_jobs: list[JobOpportunity],
         rejected_jobs: list[JobOpportunity],
         persist_endpoint: str | None,
+        selected_count: int,
     ) -> str:
         endpoint_json = json.dumps(persist_endpoint).replace("</", "<\\/")
         send_disabled = " disabled" if total_jobs == 0 else ""
+        analyze_disabled = " disabled" if selected_count == 0 else ""
         return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -158,6 +161,34 @@ class ReviewPageService:
     .save-status.success {{ color: #15803d; font-weight: 600; }}
     .save-status.error {{ color: #b42318; }}
     button:disabled {{ opacity: .6; cursor: not-allowed; }}
+    .nav-link {{ color: #fff; font-weight: 600; text-decoration: underline; }}
+    .analyze-bar {{ margin-bottom: 22px; }}
+    .sync-banner {{
+      display: none;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: #eef0ff;
+      border: 1px solid #c7cbf5;
+      color: #3730a3;
+      font-weight: 600;
+    }}
+    .sync-banner.visible {{ display: flex; }}
+    .sync-banner.done {{ background: #dcfce7; border-color: #86efac; color: #166534; }}
+    .sync-banner.failed {{ background: #fee4e2; border-color: #fda29b; color: #b42318; }}
+    .sync-banner .sync-text {{ margin-right: auto; }}
+    .sync-spinner {{
+      width: 14px;
+      height: 14px;
+      border: 2px solid #c7cbf5;
+      border-top-color: #4338ca;
+      border-radius: 50%;
+      animation: sync-spin 1s linear infinite;
+    }}
+    .sync-banner:not(.running) .sync-spinner {{ display: none; }}
+    @keyframes sync-spin {{ to {{ transform: rotate(360deg); }} }}
     .section-heading {{
       display: flex;
       align-items: center;
@@ -206,8 +237,20 @@ class ReviewPageService:
   <header>
     <h1>Job opportunity review</h1>
     <p>Only new opportunities awaiting your decision are listed. Unchecked jobs are dismissed for good.</p>
+    <p><a class="nav-link" href="/analysis">Analysis Results</a></p>
   </header>
   <main>
+    <div id="sync-banner" class="sync-banner" role="status">
+      <span class="sync-spinner"></span>
+      <span id="sync-text" class="sync-text"></span>
+      <button id="sync-update" type="button" hidden>Update dashboard</button>
+      <button id="sync-dismiss" type="button" hidden>Dismiss</button>
+    </div>
+    <div class="send-bar analyze-bar">
+      <span class="selected-count">{selected_count} selected job(s) waiting for analysis</span>
+      <span id="analyze-status" class="save-status" role="status"></span>
+      <button id="analyze-selected" type="button"{analyze_disabled}>Analyze Selected</button>
+    </div>
     <div class="summary" aria-label="Opportunity totals">
       <div class="metric"><strong>{total_jobs}</strong><span>Pending jobs</span></div>
       <div class="metric auto"><strong>{len(auto_jobs)}</strong><span>AUTO candidates</span></div>
@@ -343,6 +386,74 @@ class ReviewPageService:
           );
         }}
       }});
+
+      const analyzeButton = document.getElementById("analyze-selected");
+      const analyzeStatus = document.getElementById("analyze-status");
+      analyzeButton.addEventListener("click", async () => {{
+        analyzeButton.disabled = true;
+        analyzeStatus.className = "save-status";
+        analyzeStatus.textContent = "Analyzing... this can take several minutes, keep this page open.";
+        try {{
+          const response = await fetch("/analysis/run", {{ method: "POST" }});
+          if (!response.ok) {{
+            const detail = await response.json().catch(() => ({{}}));
+            throw new Error(detail.detail || `HTTP ${{response.status}}`);
+          }}
+          const result = await response.json();
+          analyzeStatus.className = "save-status success";
+          analyzeStatus.textContent =
+            `Analyzed ${{result.analyzed}} job(s), ${{result.failed.length}} failed (kept as selected). ` +
+            "Open Analysis Results.";
+        }} catch (error) {{
+          analyzeButton.disabled = false;
+          analyzeStatus.className = "save-status error";
+          analyzeStatus.textContent = `Analysis failed: ${{error.message}}`;
+        }}
+      }});
+    }})();
+    (() => {{
+      const banner = document.getElementById("sync-banner");
+      const text = document.getElementById("sync-text");
+      const updateButton = document.getElementById("sync-update");
+      const dismissButton = document.getElementById("sync-dismiss");
+      let sawRunning = false;
+      let timer = null;
+
+      const show = (kind, message, actions) => {{
+        banner.className = `sync-banner visible ${{kind}}`;
+        text.textContent = message;
+        updateButton.hidden = !actions;
+        dismissButton.hidden = !actions;
+      }};
+
+      const poll = async () => {{
+        try {{
+          const response = await fetch("/sync/status", {{ cache: "no-store" }});
+          const status = await response.json();
+          if (status.state === "running") {{
+            sawRunning = true;
+            show("running", `Syncing Gmail... ${{status.message}} (${{status.new_jobs}} new job(s) so far)`, false);
+            return;
+          }}
+          clearInterval(timer);
+          if (!sawRunning) return;
+          if (status.state === "failed") {{
+            show("failed", status.message, false);
+          }} else if (status.new_jobs > 0) {{
+            show("done", `Sync finished: ${{status.new_jobs}} new job(s) found. Update the dashboard to see them?`, true);
+          }} else {{
+            show("done", "Sync finished: no new jobs.", false);
+          }}
+        }} catch (error) {{
+          console.warn("Could not read the sync status.", error);
+        }}
+      }};
+
+      // Selections are kept in localStorage, so reloading loses nothing.
+      updateButton.addEventListener("click", () => window.location.reload());
+      dismissButton.addEventListener("click", () => {{ banner.className = "sync-banner"; }});
+      timer = setInterval(poll, 2000);
+      poll();
     }})();
   </script>
 </body>

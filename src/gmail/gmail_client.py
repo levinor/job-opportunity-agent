@@ -60,6 +60,49 @@ class GmailClient:
             []
         )
 
+    def mark_as_read(
+        self,
+        message_id: str
+    ) -> None:
+
+        self.service.users().messages().modify(
+            userId="me",
+            id=message_id,
+            body={"removeLabelIds": ["UNREAD"]}
+        ).execute()
+
+    def get_all_message_ids(
+        self,
+        label_name: str
+    ) -> list[str]:
+        """Every message id of the label, newest first (ids only: cheap)."""
+
+        label_id = self.get_label_id(
+            label_name
+        )
+
+        ids: list[str] = []
+        page_token = None
+
+        while True:
+
+            response = self.service.users().messages().list(
+                userId="me",
+                labelIds=[label_id],
+                maxResults=500,
+                pageToken=page_token
+            ).execute()
+
+            ids.extend(
+                message["id"]
+                for message in response.get("messages", [])
+            )
+
+            page_token = response.get("nextPageToken")
+
+            if not page_token:
+                return ids
+
     def get_message_headers(
         self,
         message_id: str

@@ -1,7 +1,7 @@
 {
   "gmail": {
     "job_label": "JobSearch",
-    "max_results": 20
+    "max_results": 1000
   },
 
   "ai": {
