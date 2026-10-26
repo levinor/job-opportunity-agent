@@ -13,6 +13,7 @@ _run_lock = threading.Lock()
 
 class AnalysisRunResponse(BaseModel):
     analyzed: int
+    skipped_listing: int = 0
     failed: list[str]
 
 
@@ -32,5 +33,6 @@ def run_analysis(request: Request) -> AnalysisRunResponse:
 
     return AnalysisRunResponse(
         analyzed=result.analyzed,
+        skipped_listing=result.skipped_listing,
         failed=[f"{title}: {reason}" for title, reason in result.failed],
     )

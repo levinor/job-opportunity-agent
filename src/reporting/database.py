@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     extraction_source TEXT NOT NULL DEFAULT 'llm',
     first_seen        TEXT,
     last_seen         TEXT,
-    status            TEXT NOT NULL DEFAULT 'DISCOVERED'
+    status            TEXT NOT NULL DEFAULT 'DISCOVERED',
+    email_content     TEXT,
+    content_type      TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
@@ -71,6 +73,23 @@ def _open(path: str) -> sqlite3.Connection:
     return connection
 
 
+def _backfill_content_type(connection: sqlite3.Connection) -> None:
+    """Classify stored emails; jobs sharing one email_content came from the same email."""
+    from jobs.content_classifier import classify_email_content
+
+    rows = connection.execute(
+        "SELECT email_content, COUNT(*) AS job_count FROM jobs "
+        "WHERE content_type IS NULL AND email_content IS NOT NULL AND email_content != '' "
+        "GROUP BY email_content"
+    ).fetchall()
+    for row in rows:
+        content_type = classify_email_content(row["email_content"], row["job_count"])
+        connection.execute(
+            "UPDATE jobs SET content_type = ? WHERE content_type IS NULL AND email_content = ?",
+            (content_type.value, row["email_content"]),
+        )
+
+
 def initialize(path: str = DEFAULT_DB_FILE) -> None:
     """Create the schema and import legacy CSV files once per process."""
     key = _key(path)
@@ -85,6 +104,12 @@ def initialize(path: str = DEFAULT_DB_FILE) -> None:
         try:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(jobs)")}
+            if "email_content" not in columns:
+                connection.execute("ALTER TABLE jobs ADD COLUMN email_content TEXT")
+            if "content_type" not in columns:
+                connection.execute("ALTER TABLE jobs ADD COLUMN content_type TEXT")
+            _backfill_content_type(connection)
             import_legacy_csv(connection, Path(path).parent)
         finally:
             connection.close()

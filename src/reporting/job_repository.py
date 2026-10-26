@@ -3,13 +3,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 
+from jobs import debug_trace
 from jobs.url_cleaner import normalize_url
-from models.job_opportunity import JobOpportunity, JobStatus
+from models.job_opportunity import ContentType, JobOpportunity, JobStatus
 from reporting import database
 
 _COLUMNS = (
     "job_id, source, title, company, location, salary, score, url, "
-    "extraction_source, first_seen, last_seen, status"
+    "extraction_source, first_seen, last_seen, status, email_content, content_type"
 )
 
 # Highest score first; unscored jobs last; ties keep insertion order.
@@ -89,7 +90,14 @@ class JobRepository:
         return [self._job_from_row(row) for row in rows]
 
     def get_selected_jobs(self, limit: int | None = None) -> list[JobOpportunity]:
-        return self.get_by_status(JobStatus.SELECTED, limit)
+        jobs = self.get_by_status(JobStatus.SELECTED, limit)
+        for job in jobs:
+            debug_trace.trace(
+                "SQLITE LOAD",
+                job_id=job.job_id,
+                content_length=len(job.email_content or ""),
+            )
+        return jobs
 
     def get_analyzed_jobs(self, limit: int | None = None) -> list[JobOpportunity]:
         return self.get_by_status(JobStatus.ANALYZED, limit)
@@ -153,7 +161,7 @@ class JobRepository:
             job.last_seen = now
             job.status = JobStatus.DISCOVERED
             connection.execute(
-                f"INSERT INTO jobs ({_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                f"INSERT INTO jobs ({_COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     job_id,
                     job.source or "",
@@ -167,22 +175,42 @@ class JobRepository:
                     now.isoformat(),
                     now.isoformat(),
                     job.status.value,
+                    job.email_content,
+                    job.content_type.value if job.content_type else None,
                 ),
             )
             if job.url:
                 url_index.setdefault(normalize_url(job.url), job_id)
+            cls._trace_save(connection, job_id)
             return job
 
-        # Existing job: only last_seen and score change; status and any
-        # previous analysis are preserved.
+        # Existing job: only last_seen and score change (plus email_content
+        # when it was still empty); status and any previous analysis are preserved.
         connection.execute(
-            "UPDATE jobs SET last_seen = ?, score = ? WHERE job_id = ?",
-            (now.isoformat(), job.score, stored_id),
+            "UPDATE jobs SET last_seen = ?, score = ?, "
+            "email_content = COALESCE(NULLIF(email_content, ''), ?), "
+            "content_type = COALESCE(content_type, ?) WHERE job_id = ?",
+            (
+                now.isoformat(),
+                job.score,
+                job.email_content,
+                job.content_type.value if job.content_type else None,
+                stored_id,
+            ),
         )
+        cls._trace_save(connection, stored_id)
         row = connection.execute(
             f"SELECT {_COLUMNS} FROM jobs WHERE job_id = ?", (stored_id,)
         ).fetchone()
         return cls._job_from_row(row)
+
+    @staticmethod
+    def _trace_save(connection: sqlite3.Connection, job_id: str) -> None:
+        # Reads the value back so the log shows what SQLite really holds.
+        stored = connection.execute(
+            "SELECT length(email_content) FROM jobs WHERE job_id = ?", (job_id,)
+        ).fetchone()[0]
+        debug_trace.trace("SQLITE SAVE", job_id=job_id, content_length=stored or 0)
 
     @staticmethod
     def _job_from_row(row: sqlite3.Row) -> JobOpportunity:
@@ -201,4 +229,6 @@ class JobRepository:
             first_seen=datetime.fromisoformat(first_seen) if first_seen else None,
             last_seen=datetime.fromisoformat(last_seen) if last_seen else None,
             status=JobStatus(row["status"]),
+            email_content=row["email_content"],
+            content_type=ContentType(row["content_type"]) if row["content_type"] else None,
         )

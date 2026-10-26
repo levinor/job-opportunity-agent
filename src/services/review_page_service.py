@@ -2,7 +2,8 @@ import html
 import json
 from pathlib import Path
 
-from models.job_opportunity import JobOpportunity
+from models.job_analysis import LISTING_ONLY_MESSAGE
+from models.job_opportunity import ContentType, JobOpportunity
 from services.dashboard_state_service import DashboardStateService
 from services.page_utils import safe_http_url
 
@@ -207,12 +208,16 @@ class ReviewPageService:
       padding: 16px;
     }}
     .job-card[hidden] {{ display: none; }}
+    .job-card.selectable {{ cursor: pointer; }}
+    .job-card.selectable:hover {{ border-color: #a5b4fc; }}
+    .job-card:has(.job-select:checked) {{ border-color: #6366f1; background: #f5f6ff; }}
     .job-select {{ width: 18px; height: 18px; margin: 4px 0 0; accent-color: #4338ca; }}
     .job-title {{ margin: 0 0 6px; font-size: 16px; line-height: 1.45; }}
     .job-title a {{ color: #253b80; text-decoration: none; }}
     .job-title a:hover {{ text-decoration: underline; }}
     .job-company {{ margin: 0; color: #475467; font-weight: 600; }}
     .job-details {{ display: flex; flex-wrap: wrap; gap: 7px 14px; margin-top: 8px; color: #667085; font-size: 13px; }}
+    .listing-only {{ padding: 1px 8px; border-radius: 999px; color: #92400e; background: #fef3c7; font-size: 12px; font-weight: 600; }}
     .score {{
       min-width: 70px;
       padding: 6px 9px;
@@ -337,6 +342,19 @@ class ReviewPageService:
         }});
       }});
       updateSelectedCount();
+
+      // Clicking anywhere on a card toggles its checkbox (links keep working).
+      document.querySelectorAll(".job-card").forEach((card) => {{
+        const checkbox = card.querySelector(".job-select:not(:disabled)");
+        if (!checkbox) return;
+        card.classList.add("selectable");
+        card.addEventListener("click", (event) => {{
+          if (event.target.closest("a, input, button")) return;
+          if (String(window.getSelection()).length > 0) return;
+          checkbox.checked = !checkbox.checked;
+          checkbox.dispatchEvent(new Event("change"));
+        }});
+      }});
 
       document.getElementById("job-search").addEventListener("input", (event) => {{
         const query = event.target.value.trim().toLocaleLowerCase();
@@ -512,6 +530,8 @@ class ReviewPageService:
             )
 
         details = []
+        if job.content_type == ContentType.JOB_LIST:
+            details.append(f'<span class="listing-only">{LISTING_ONLY_MESSAGE}</span>')
         if job.location:
             details.append(f"<span>{html.escape(job.location)}</span>")
         if job.salary:

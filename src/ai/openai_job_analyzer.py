@@ -2,18 +2,17 @@ import json
 import os
 from abc import ABC, abstractmethod
 from datetime import datetime
-from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from jobs import debug_trace
 from models.job_analysis import JobAnalysis
 from models.job_opportunity import JobOpportunity
 
 load_dotenv()
 
 DEFAULT_MODEL = "gpt-4o-mini"
-DEBUG_DIR = Path("debug")
 
 # First version of the prompt: the goal is reasonable results, not tuning.
 PROMPT = """You are an assistant that evaluates job offers for a candidate.
@@ -22,9 +21,26 @@ Candidate profile: senior software engineer / architect with a .NET and Azure
 background, looking for Principal, Staff, Tech Lead or Architect level roles
 (cloud-native, microservices, software architecture, AI engineering).
 
-Evaluate the job offer below against that profile.
+Evaluate the job offer below against that profile, using ONLY the information
+provided under "Job information".
 
-Return ONLY valid JSON with this schema:
+If the provided information is incomplete, appears to be a login page, cookie
+page, marketing page, or does not contain an actual job description, return
+exactly:
+{{
+  "deep_score": 0,
+  "summary": "Job description could not be retrieved",
+  "pros": [],
+  "cons": ["Insufficient job information available"],
+  "technologies": [],
+  "responsibilities": []
+}}
+
+Do not infer technologies, responsibilities, architecture choices, team
+structure, cloud platforms, or business domain unless they are explicitly
+present in the provided content. Do not guess.
+
+Otherwise return ONLY valid JSON with this schema:
 {{
   "deep_score": <integer 0-100, how well the offer fits the candidate>,
   "summary": "<2-4 sentence summary of the role>",
@@ -38,7 +54,7 @@ Job title: {title}
 Company: {company}
 Location: {location}
 
-Full description:
+Job information:
 {description}
 """
 
@@ -71,7 +87,6 @@ class OpenAIJobAnalyzer(JobAnalyzer):
             location=job.location or "",
             description=description,
         )
-        self._debug_write(job, "description", description)
         self._debug_write(job, "prompt", prompt)
         try:
             response = self.client.responses.create(
@@ -88,12 +103,7 @@ class OpenAIJobAnalyzer(JobAnalyzer):
     # TEMPORARY debug: dumps what is sent to / received from the model.
     @staticmethod
     def _debug_write(job: JobOpportunity, kind: str, text: str) -> None:
-        try:
-            DEBUG_DIR.mkdir(exist_ok=True)
-            safe_id = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(job.job_id))
-            (DEBUG_DIR / f"{safe_id}_{kind}.txt").write_text(text or "", encoding="utf-8")
-        except OSError:
-            pass
+        debug_trace.write(job.job_id, kind, text)
 
     @classmethod
     def _to_analysis(cls, job: JobOpportunity, payload: dict) -> JobAnalysis:

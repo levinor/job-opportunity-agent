@@ -16,6 +16,15 @@ class JobStatus(str, Enum):
     REVIEWED_OUT = "REVIEWED_OUT"
 
 
+class ContentType(str, Enum):
+    # Newsletter / alert email: titles, companies and locations only.
+    JOB_LIST = "JOB_LIST"
+    # Email with a real description (responsibilities, requirements...).
+    JOB_DESCRIPTION = "JOB_DESCRIPTION"
+    # No clear signal either way.
+    UNKNOWN = "UNKNOWN"
+
+
 @dataclass
 class JobOpportunity:
 
@@ -36,6 +45,10 @@ class JobOpportunity:
     score: int | None = None
 
     extraction_source: str = "llm"
+
+    email_content: str | None = None
+
+    content_type: ContentType | None = None
 
     first_seen: datetime | None = None
 

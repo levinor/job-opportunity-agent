@@ -1,6 +1,9 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 
+LISTING_ONLY_MESSAGE = "Only job listing email available"
+LISTING_ONLY_VERSION = "listing-only"
+
 
 @dataclass
 class JobAnalysis:

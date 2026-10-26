@@ -21,6 +21,7 @@ def run_analysis() -> AnalysisRunResult:
 def main() -> int:
     result = run_analysis()
     print(f"Analyzed: {result.analyzed}")
+    print(f"Skipped (listing email only, no OpenAI): {result.skipped_listing}")
     for title, reason in result.failed:
         print(f"Failed (back to SELECTED): {title} - {reason}")
     return 0

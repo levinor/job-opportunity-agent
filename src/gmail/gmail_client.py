@@ -148,24 +148,16 @@ class GmailClient:
                 subject = header["value"]
 
         body = ""
-
-        if "parts" in msg["payload"]:
-
-            for part in msg["payload"]["parts"]:
-
-                if part["mimeType"] == "text/plain":
-
-                    data = part["body"].get("data")
-                    if data:
-
-                        body = base64.urlsafe_b64decode(
-                            data
-                        ).decode(
-                            "utf-8",
-                            errors="ignore"
-                        )
-                        body = TextCleaner.clean(body)
-                        break
+        plain = self._find_part(msg["payload"], "text/plain")
+        if plain:
+            body = TextCleaner.clean(plain)
+        else:
+            html_text = self._find_part(msg["payload"], "text/html")
+            if html_text:
+                soup = BeautifulSoup(html_text, "html.parser")
+                for tag in soup(["script", "style"]):
+                    tag.decompose()
+                body = TextCleaner.clean(soup.get_text("\n"))
 
         return Email(
             message_id=message_id,
@@ -173,3 +165,16 @@ class GmailClient:
             subject=subject,
             body=body
         )
+
+    @classmethod
+    def _find_part(cls, part: dict, mime_type: str) -> str | None:
+        """First non-empty body of the given type, searching nested parts."""
+        if part.get("mimeType") == mime_type:
+            data = part.get("body", {}).get("data")
+            if data:
+                return base64.urlsafe_b64decode(data).decode("utf-8", errors="ignore")
+        for child in part.get("parts", []):
+            found = cls._find_part(child, mime_type)
+            if found:
+                return found
+        return None

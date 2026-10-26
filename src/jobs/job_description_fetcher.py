@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 
 import requests
 from bs4 import BeautifulSoup
@@ -24,21 +25,67 @@ IRRELEVANT_TAGS = [
 ]
 
 
+# (reason, lowercase markers); the first rule with any marker present wins.
+INVALID_PAGE_RULES = [
+    ("linkedin_login", (
+        "sign in with a passkey", "linkedin login", "join linkedin",
+        "agree & join linkedin", "sign in to linkedin",
+    )),
+    ("login_required", (
+        "login required", "please log in to continue", "sign in to view",
+        "sign in to continue", "join now", "sign in",
+    )),
+    ("access_denied", ("access denied", "403 forbidden", "request blocked")),
+    ("cookie_policy", ("cookie policy", "accept all cookies", "cookie consent")),
+]
+
+# Markers this generic only count when the page has little real content.
+WEAK_MARKERS = {"sign in", "join now", "cookie policy"}
+LONG_PAGE_CHARS = 3000
+
+
+@dataclass
+class FetchResult:
+
+    text: str | None
+    success: bool
+    reason: str | None = None
+
+
 class JobDescriptionFetcher:
 
-    def fetch(self, url: str) -> str | None:
-        """Download the page and return its visible text, or None on failure."""
+    def fetch(self, url: str) -> FetchResult:
+        """Download the page; never raises. success=False carries a reason."""
         safe_url = safe_http_url(url)
         if safe_url is None:
-            return None
+            return FetchResult(None, False, "invalid_url")
 
         try:
             response = requests.get(safe_url, headers=HEADERS, timeout=REQUEST_TIMEOUT_SECONDS)
-            response.raise_for_status()
         except requests.RequestException:
-            return None
+            return FetchResult(None, False, "request_failed")
+        if response.status_code in (401, 403):
+            return FetchResult(None, False, "access_denied")
+        if not response.ok:
+            return FetchResult(None, False, f"http_{response.status_code}")
 
-        return self.extract_text(response.text)
+        text = self.extract_text(response.text)
+        if text is None:
+            return FetchResult(None, False, "too_little_content")
+        reason = self.detect_invalid_page(text)
+        if reason:
+            return FetchResult(None, False, reason)
+        return FetchResult(text, True)
+
+    @staticmethod
+    def detect_invalid_page(text: str) -> str | None:
+        lowered = text.lower()
+        is_long = len(text) >= LONG_PAGE_CHARS
+        for reason, markers in INVALID_PAGE_RULES:
+            for marker in markers:
+                if marker in lowered and not (is_long and marker in WEAK_MARKERS):
+                    return reason
+        return None
 
     @staticmethod
     def extract_text(html_content: str) -> str | None:
