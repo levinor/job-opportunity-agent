@@ -87,10 +87,9 @@ def sync_in_background() -> threading.Thread:
 
 
 def regenerate_pages() -> None:
-    from api.dependencies import get_analysis_page_service, get_review_page_service
+    from api.dependencies import get_review_page_service
 
     print(f"Page written: {get_review_page_service().generate_review_page()}")
-    print(f"Page written: {get_analysis_page_service().generate_analysis_page()}")
 
 
 def main() -> int:

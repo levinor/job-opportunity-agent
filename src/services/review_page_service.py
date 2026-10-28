@@ -1,11 +1,24 @@
 import html
-import json
 from pathlib import Path
 
 from models.job_analysis import LISTING_ONLY_MESSAGE
+from models.job_feedback import Feedback
 from models.job_opportunity import ContentType, JobOpportunity
 from services.dashboard_state_service import DashboardStateService
+from services.feedback_widgets import (
+    FEEDBACK_CSS,
+    FEEDBACK_JS,
+    render_feedback_buttons,
+    render_preference_pill,
+    render_why,
+)
+from services.page_nav import NAV_CSS, render_header
 from services.page_utils import safe_http_url
+from services.preference_learning_service import JobInsight, PreferenceLearningService
+
+# Keyword pre-filter bands (JobScorer score).
+STRONG_MINIMUM = 80
+POSSIBLE_MINIMUM = 50
 
 
 class ReviewPageService:
@@ -13,26 +26,23 @@ class ReviewPageService:
     # Private artifact: reports/ is git-ignored and must not be published.
     OUTPUT_FILE = Path("reports/review.html")
 
-    COMPLETE_ENDPOINT = "/review/complete"
-
-    def __init__(self, dashboard: DashboardStateService) -> None:
+    def __init__(
+        self,
+        dashboard: DashboardStateService,
+        learning: PreferenceLearningService | None = None,
+    ) -> None:
         self.dashboard = dashboard
+        self.learning = learning
 
     def render_review_page(self) -> str:
-        # Only jobs awaiting a human decision are ever reviewed.
         jobs = self.dashboard.get_discovered_jobs()
-        auto_jobs = self._jobs_for_score(jobs, minimum=80)
-        review_jobs = self._jobs_for_score(jobs, minimum=50, maximum=79)
-        rejected_jobs = self._jobs_for_score(jobs, maximum=49)
-
-        return self._render_page(
-            len(jobs),
-            auto_jobs,
-            review_jobs,
-            rejected_jobs,
-            self.COMPLETE_ENDPOINT,
-            len(self.dashboard.get_selected_jobs()),
+        insights = self.learning.insights_for(jobs) if self.learning else {}
+        strong = self._jobs_for_score(jobs, minimum=STRONG_MINIMUM, insights=insights)
+        possible = self._jobs_for_score(
+            jobs, minimum=POSSIBLE_MINIMUM, maximum=STRONG_MINIMUM - 1, insights=insights
         )
+        weak = self._jobs_for_score(jobs, maximum=POSSIBLE_MINIMUM - 1, insights=insights)
+        return self._render_page(len(jobs), strong, possible, weak, insights)
 
     def generate_review_page(self) -> Path:
         self.OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -44,7 +54,9 @@ class ReviewPageService:
         jobs: list[JobOpportunity],
         minimum: int | None = None,
         maximum: int | None = None,
+        insights: dict[str, JobInsight] | None = None,
     ) -> list[JobOpportunity]:
+        insights = insights or {}
         minimum_score = minimum if minimum is not None else 0
         matching_jobs = [
             job
@@ -55,12 +67,16 @@ class ReviewPageService:
                 or (job.score if job.score is not None else 0) <= maximum
             )
         ]
+
+        def rank(job: JobOpportunity) -> int:
+            insight = insights.get(str(job.job_id))
+            if insight is not None:
+                return insight.final_score
+            return job.score if job.score is not None else -1
+
         return sorted(
             matching_jobs,
-            key=lambda job: (
-                job.score if job.score is not None else -1,
-                job.title.casefold(),
-            ),
+            key=lambda job: (rank(job), job.title.casefold()),
             reverse=True,
         )
 
@@ -68,15 +84,20 @@ class ReviewPageService:
     def _render_page(
         cls,
         total_jobs: int,
-        auto_jobs: list[JobOpportunity],
-        review_jobs: list[JobOpportunity],
-        rejected_jobs: list[JobOpportunity],
-        persist_endpoint: str | None,
-        selected_count: int,
+        strong_jobs: list[JobOpportunity],
+        possible_jobs: list[JobOpportunity],
+        weak_jobs: list[JobOpportunity],
+        insights: dict[str, JobInsight] | None = None,
     ) -> str:
-        endpoint_json = json.dumps(persist_endpoint).replace("</", "<\\/")
-        send_disabled = " disabled" if total_jobs == 0 else ""
-        analyze_disabled = " disabled" if selected_count == 0 else ""
+        insights = insights or {}
+        liked = sum(1 for i in insights.values() if i.feedback == Feedback.INTERESTING)
+        disliked = sum(1 for i in insights.values() if i.feedback == Feedback.NOT_INTERESTING)
+        unrated = total_jobs - liked - disliked
+        header = render_header(
+            "review",
+            "Job opportunity review",
+            "Jobs are pre-filtered by title keywords. Mark each one 👍 or 👎 so the system learns your preferences.",
+        )
         return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -93,13 +114,7 @@ class ReviewPageService:
     }}
     * {{ box-sizing: border-box; }}
     body {{ margin: 0; min-width: 320px; }}
-    header {{
-      padding: 34px max(24px, calc((100vw - 1180px) / 2));
-      color: #fff;
-      background: linear-gradient(120deg, #172554, #312e81 68%, #4338ca);
-    }}
-    header h1 {{ margin: 0 0 8px; font-size: clamp(25px, 4vw, 34px); }}
-    header p {{ margin: 0; color: #dbe4ff; }}
+    {NAV_CSS}
     main {{ width: min(1180px, calc(100% - 40px)); margin: 26px auto 60px; }}
     .summary {{
       display: grid;
@@ -116,11 +131,11 @@ class ReviewPageService:
     .metric {{ padding: 16px 18px; }}
     .metric strong {{ display: block; font-size: 25px; }}
     .metric span {{ color: #667085; font-size: 13px; }}
-    .metric.auto strong {{ color: #15803d; }}
-    .metric.review strong {{ color: #b45309; }}
-    .metric.rejected strong {{ color: #667085; }}
+    .metric.liked strong {{ color: #15803d; }}
+    .metric.disliked strong {{ color: #b42318; }}
     .toolbar {{
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 12px;
       padding: 14px;
@@ -128,42 +143,20 @@ class ReviewPageService:
     }}
     .toolbar input[type="search"] {{
       flex: 1;
-      min-width: 120px;
+      min-width: 160px;
       padding: 11px 13px;
       border: 1px solid #cfd6e2;
       border-radius: 8px;
       font: inherit;
     }}
-    button {{
-      border: 0;
-      border-radius: 8px;
-      padding: 12px 16px;
-      color: #fff;
-      background: #4338ca;
-      font: inherit;
-      font-weight: 650;
-      cursor: pointer;
+    .filters {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+    .filters button {{
+      padding: 8px 14px; border: 1px solid #cfd6e2; border-radius: 999px;
+      color: #344054; background: #fff; font: inherit; font-weight: 600; cursor: pointer;
     }}
-    button:hover {{ background: #3730a3; }}
+    .filters button:hover {{ background: #eef0ff; }}
+    .filters button[aria-pressed="true"] {{ color: #fff; background: #4338ca; border-color: #4338ca; }}
     section {{ margin: 28px 0; }}
-    .send-bar {{
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 16px;
-      padding: 16px 18px;
-      margin: 28px 0;
-      background: #eef0ff;
-      border: 1px solid #c7cbf5;
-      border-radius: 12px;
-    }}
-    .selected-count {{ color: #3730a3; font-weight: 600; }}
-    .save-status {{ margin-right: auto; color: #475467; font-size: 13px; }}
-    .save-status.success {{ color: #15803d; font-weight: 600; }}
-    .save-status.error {{ color: #b42318; }}
-    button:disabled {{ opacity: .6; cursor: not-allowed; }}
-    .nav-link {{ color: #fff; font-weight: 600; text-decoration: underline; }}
-    .analyze-bar {{ margin-bottom: 22px; }}
     .sync-banner {{
       display: none;
       align-items: center;
@@ -175,6 +168,10 @@ class ReviewPageService:
       border: 1px solid #c7cbf5;
       color: #3730a3;
       font-weight: 600;
+    }}
+    .sync-banner button {{
+      border: 0; border-radius: 8px; padding: 8px 14px; color: #fff;
+      background: #4338ca; font: inherit; font-weight: 650; cursor: pointer;
     }}
     .sync-banner.visible {{ display: flex; }}
     .sync-banner.done {{ background: #dcfce7; border-color: #86efac; color: #166534; }}
@@ -202,16 +199,14 @@ class ReviewPageService:
     .job-list {{ display: grid; gap: 10px; }}
     .job-card {{
       display: grid;
-      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr) auto;
       align-items: start;
       gap: 14px;
       padding: 16px;
     }}
-    .job-card[hidden] {{ display: none; }}
-    .job-card.selectable {{ cursor: pointer; }}
-    .job-card.selectable:hover {{ border-color: #a5b4fc; }}
-    .job-card:has(.job-select:checked) {{ border-color: #6366f1; background: #f5f6ff; }}
-    .job-select {{ width: 18px; height: 18px; margin: 4px 0 0; accent-color: #4338ca; }}
+    .job-card[hidden], section[hidden] {{ display: none; }}
+    .job-card[data-feedback="INTERESTING"] {{ border-color: #86efac; background: #f6fef9; }}
+    .job-card[data-feedback="NOT_INTERESTING"] {{ border-color: #fda29b; background: #fffbfa; }}
     .job-title {{ margin: 0 0 6px; font-size: 16px; line-height: 1.45; }}
     .job-title a {{ color: #253b80; text-decoration: none; }}
     .job-title a:hover {{ text-decoration: underline; }}
@@ -231,19 +226,16 @@ class ReviewPageService:
     .score-mid {{ color: #92400e; background: #fef3c7; }}
     .score-low {{ color: #475467; background: #eaecf0; }}
     .empty {{ padding: 20px; color: #667085; background: #fff; border-radius: 10px; }}
+    .score-col {{ display: grid; gap: 6px; justify-items: end; }}
+    {FEEDBACK_CSS}
     @media (max-width: 700px) {{
       .summary {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
       .toolbar {{ align-items: stretch; flex-direction: column; }}
-      .send-bar {{ flex-direction: column; align-items: stretch; text-align: center; }}
     }}
   </style>
 </head>
 <body>
-  <header>
-    <h1>Job opportunity review</h1>
-    <p>Only new opportunities awaiting your decision are listed. Unchecked jobs are dismissed for good.</p>
-    <p><a class="nav-link" href="/analysis">Analysis Results</a></p>
-  </header>
+  {header}
   <main>
     <div id="sync-banner" class="sync-banner" role="status">
       <span class="sync-spinner"></span>
@@ -251,182 +243,76 @@ class ReviewPageService:
       <button id="sync-update" type="button" hidden>Update dashboard</button>
       <button id="sync-dismiss" type="button" hidden>Dismiss</button>
     </div>
-    <div class="send-bar analyze-bar">
-      <span class="selected-count">{selected_count} selected job(s) waiting for analysis</span>
-      <span id="analyze-status" class="save-status" role="status"></span>
-      <button id="analyze-selected" type="button"{analyze_disabled}>Analyze Selected</button>
-    </div>
     <div class="summary" aria-label="Opportunity totals">
-      <div class="metric"><strong>{total_jobs}</strong><span>Pending jobs</span></div>
-      <div class="metric auto"><strong>{len(auto_jobs)}</strong><span>AUTO candidates</span></div>
-      <div class="metric review"><strong>{len(review_jobs)}</strong><span>REVIEW candidates</span></div>
-      <div class="metric rejected"><strong>{len(rejected_jobs)}</strong><span>REJECTED candidates</span></div>
+      <div class="metric"><strong id="metric-total">{total_jobs}</strong><span>Jobs</span></div>
+      <div class="metric"><strong id="metric-unrated">{unrated}</strong><span>Not rated yet</span></div>
+      <div class="metric liked"><strong id="metric-liked">{liked}</strong><span>👍 Interesting</span></div>
+      <div class="metric disliked"><strong id="metric-disliked">{disliked}</strong><span>👎 Not interesting</span></div>
     </div>
     <div class="toolbar">
       <input id="job-search" type="search" placeholder="Search by title or company..." aria-label="Search by title or company">
+      <div class="filters" role="group" aria-label="Filter by feedback">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="unrated" aria-pressed="false">Not rated</button>
+        <button type="button" data-filter="INTERESTING" aria-pressed="false">👍</button>
+        <button type="button" data-filter="NOT_INTERESTING" aria-pressed="false">👎</button>
+      </div>
     </div>
-    {cls._render_section("🔥 Auto IA", "auto", auto_jobs, checked=True)}
-    {cls._render_section("🤔 Revisión manual", "review", review_jobs, checked=False)}
-    <div class="send-bar">
-      <span id="selected-count" class="selected-count"></span>
-      <span id="save-status" class="save-status" role="status"></span>
-      <button id="send-to-ai" type="button"{send_disabled}>Send to AI</button>
-    </div>
-    {cls._render_section("❌ Descartadas", "rejected", rejected_jobs, checked=False)}
+    {cls._render_section("🔥 Strong keyword match", "strong", strong_jobs, insights)}
+    {cls._render_section("🤔 Possible match", "possible", possible_jobs, insights)}
+    {cls._render_section("Weak keyword match", "weak", weak_jobs, insights)}
   </main>
   <script>
     (() => {{
-      const completeEndpoint = {endpoint_json};
-      const storageKey = "job-opportunity-review-selection-v2";
-      const checkboxes = Array.from(document.querySelectorAll(".job-select:not(:disabled)"));
-      const selectedCount = document.getElementById("selected-count");
-      const saveStatus = document.getElementById("save-status");
+      const cards = Array.from(document.querySelectorAll(".job-card"));
+      const sections = Array.from(document.querySelectorAll("main section"));
+      const searchInput = document.getElementById("job-search");
+      const filterButtons = Array.from(document.querySelectorAll(".filters button"));
+      let filter = "all";
 
-      const readDraft = () => {{
-        try {{
-          const saved = JSON.parse(localStorage.getItem(storageKey) || "{{}}");
-          return saved && typeof saved === "object" ? saved : {{}};
-        }} catch (error) {{
-          console.warn("Could not restore the draft selection.", error);
-          return {{}};
-        }}
+      const matchesFilter = (card) => {{
+        const value = card.dataset.feedback || "";
+        if (filter === "all") return true;
+        if (filter === "unrated") return value === "";
+        return value === filter;
       }};
 
-      const writeDraft = () => {{
-        const draft = {{}};
-        checkboxes.forEach((checkbox) => {{
-          draft[checkbox.dataset.jobId] = checkbox.checked;
-        }});
-        try {{
-          localStorage.setItem(storageKey, JSON.stringify(draft));
-        }} catch (error) {{
-          console.warn("Could not save the draft selection.", error);
-        }}
-      }};
-
-      const clearDraft = () => {{
-        try {{
-          localStorage.removeItem(storageKey);
-        }} catch (error) {{
-          console.warn("Could not clear the draft selection.", error);
-        }}
-      }};
-
-      const updateSelectedCount = () => {{
-        const total = checkboxes.filter((checkbox) => checkbox.checked).length;
-        selectedCount.textContent = `${{total}} selected`;
-      }};
-
-      // Body accepted by POST /review/complete: every job on the page was
-      // reviewed, and the checked ones are sent to AI.
-      const reviewPayload = () => ({{
-        selected: checkboxes.filter((checkbox) => checkbox.checked).map((checkbox) => checkbox.dataset.jobId),
-        reviewed: Array.from(document.querySelectorAll(".job-card")).map((card) => card.dataset.jobId)
-      }});
-
-      const setStatus = (message, kind = "") => {{
-        saveStatus.textContent = message;
-        saveStatus.className = kind ? `save-status ${{kind}}` : "save-status";
-      }};
-
-      const draft = readDraft();
-      checkboxes.forEach((checkbox) => {{
-        const jobId = checkbox.dataset.jobId;
-        if (Object.prototype.hasOwnProperty.call(draft, jobId)) {{
-          checkbox.checked = draft[jobId] === true;
-        }}
-        checkbox.addEventListener("change", () => {{
-          writeDraft();
-          updateSelectedCount();
-          setStatus("");
-        }});
-      }});
-      updateSelectedCount();
-
-      // Clicking anywhere on a card toggles its checkbox (links keep working).
-      document.querySelectorAll(".job-card").forEach((card) => {{
-        const checkbox = card.querySelector(".job-select:not(:disabled)");
-        if (!checkbox) return;
-        card.classList.add("selectable");
-        card.addEventListener("click", (event) => {{
-          if (event.target.closest("a, input, button")) return;
-          if (String(window.getSelection()).length > 0) return;
-          checkbox.checked = !checkbox.checked;
-          checkbox.dispatchEvent(new Event("change"));
-        }});
-      }});
-
-      document.getElementById("job-search").addEventListener("input", (event) => {{
-        const query = event.target.value.trim().toLocaleLowerCase();
-        document.querySelectorAll(".job-card").forEach((card) => {{
+      const applyFilters = () => {{
+        const query = searchInput.value.trim().toLocaleLowerCase();
+        cards.forEach((card) => {{
           const searchable = `${{card.dataset.title}} ${{card.dataset.company}}`.toLocaleLowerCase();
-          card.hidden = !searchable.includes(query);
+          card.hidden = !(searchable.includes(query) && matchesFilter(card));
+        }});
+        sections.forEach((section) => {{
+          const visible = section.querySelectorAll(".job-card:not([hidden])").length;
+          section.querySelector(".section-count").textContent = `${{visible}} jobs`;
+          section.hidden = visible === 0 && cards.length > 0;
+        }});
+      }};
+
+      const updateMetrics = () => {{
+        const liked = cards.filter((card) => card.dataset.feedback === "INTERESTING").length;
+        const disliked = cards.filter((card) => card.dataset.feedback === "NOT_INTERESTING").length;
+        document.getElementById("metric-liked").textContent = liked;
+        document.getElementById("metric-disliked").textContent = disliked;
+        document.getElementById("metric-unrated").textContent = cards.length - liked - disliked;
+      }};
+
+      searchInput.addEventListener("input", applyFilters);
+      filterButtons.forEach((button) => {{
+        button.addEventListener("click", () => {{
+          filter = button.dataset.filter;
+          filterButtons.forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+          applyFilters();
         }});
       }});
 
-      const sendButton = document.getElementById("send-to-ai");
-      sendButton.addEventListener("click", async () => {{
-        if (sendButton.disabled) {{
-          return;
-        }}
-
-        const payload = reviewPayload();
-        const dismissed = payload.reviewed.length - payload.selected.length;
-        const confirmed = window.confirm(
-          `Send ${{payload.selected.length}} job(s) to AI and permanently dismiss ${{dismissed}} other job(s)?`
-        );
-        if (!confirmed) {{
-          return;
-        }}
-
-        sendButton.disabled = true;
-        setStatus("Processing...");
-        try {{
-          const response = await fetch(completeEndpoint, {{
-            method: "POST",
-            headers: {{ "Content-Type": "application/json" }},
-            body: JSON.stringify(payload)
-          }});
-          if (!response.ok) {{
-            throw new Error(`HTTP ${{response.status}}`);
-          }}
-          clearDraft();
-          checkboxes.forEach((checkbox) => {{ checkbox.disabled = true; }});
-          setStatus("Review saved successfully.", "success");
-        }} catch (error) {{
-          console.warn("Could not save the review.", error);
-          sendButton.disabled = false;
-          setStatus(
-            window.location.protocol === "file:"
-              ? "Open this page from the running API (/review) to save the review."
-              : "Could not save the review. Try again.",
-            "error"
-          );
-        }}
-      }});
-
-      const analyzeButton = document.getElementById("analyze-selected");
-      const analyzeStatus = document.getElementById("analyze-status");
-      analyzeButton.addEventListener("click", async () => {{
-        analyzeButton.disabled = true;
-        analyzeStatus.className = "save-status";
-        analyzeStatus.textContent = "Analyzing... this can take several minutes, keep this page open.";
-        try {{
-          const response = await fetch("/analysis/run", {{ method: "POST" }});
-          if (!response.ok) {{
-            const detail = await response.json().catch(() => ({{}}));
-            throw new Error(detail.detail || `HTTP ${{response.status}}`);
-          }}
-          const result = await response.json();
-          analyzeStatus.className = "save-status success";
-          analyzeStatus.textContent =
-            `Analyzed ${{result.analyzed}} job(s), ${{result.failed.length}} failed (kept as selected). ` +
-            "Open Analysis Results.";
-        }} catch (error) {{
-          analyzeButton.disabled = false;
-          analyzeStatus.className = "save-status error";
-          analyzeStatus.textContent = `Analysis failed: ${{error.message}}`;
-        }}
+      // Keeps the card state, counters and active filter in sync with each 👍 / 👎.
+      document.addEventListener("feedback-changed", (event) => {{
+        const card = event.target.closest(".job-card");
+        if (card) card.dataset.feedback = event.detail.value || "";
+        updateMetrics();
+        applyFilters();
       }});
     }})();
     (() => {{
@@ -467,12 +353,12 @@ class ReviewPageService:
         }}
       }};
 
-      // Selections are kept in localStorage, so reloading loses nothing.
       updateButton.addEventListener("click", () => window.location.reload());
       dismissButton.addEventListener("click", () => {{ banner.className = "sync-banner"; }});
       timer = setInterval(poll, 2000);
       poll();
     }})();
+    {FEEDBACK_JS}
   </script>
 </body>
 </html>
@@ -484,11 +370,10 @@ class ReviewPageService:
         title: str,
         category: str,
         jobs: list[JobOpportunity],
-        checked: bool,
+        insights: dict[str, JobInsight],
     ) -> str:
         cards = "".join(
-            cls._render_card(job, category, checked)
-            for job in jobs
+            cls._render_card(job, insights.get(str(job.job_id))) for job in jobs
         )
         if not cards:
             cards = '<p class="empty">No opportunities in this category.</p>'
@@ -505,21 +390,15 @@ class ReviewPageService:
     def _render_card(
         cls,
         job: JobOpportunity,
-        category: str,
-        checked: bool,
+        insight: JobInsight | None = None,
     ) -> str:
         score = job.score if job.score is not None else 0
         score_class = "score-high" if score >= 80 else "score-mid" if score >= 50 else "score-low"
         title = html.escape(job.title, quote=True)
         company = html.escape(job.company or "", quote=True)
         job_id = html.escape(str(job.job_id), quote=True)
-        checkbox = ""
-        if category in ("auto", "review"):
-            checked_attribute = " checked" if checked else ""
-            checkbox = (
-                f'<input class="job-select" type="checkbox" aria-label="Select {title}" '
-                f'data-job-id="{job_id}"{checked_attribute}>'
-            )
+        feedback = insight.feedback if insight else None
+        feedback_value = feedback.value if feedback else ""
 
         title_content = title
         safe_url = safe_http_url(job.url)
@@ -539,11 +418,15 @@ class ReviewPageService:
         if company:
             details.append(f'<p class="job-company">{company}</p>')
         detail_content = "".join(details)
-        return f"""<article class="job-card" data-job-id="{job_id}" data-title="{title}" data-company="{company}">
-        {checkbox}
+        return f"""<article class="job-card" data-job-id="{job_id}" data-title="{title}" data-company="{company}" data-feedback="{feedback_value}">
         <div class="job-content">
           <h3 class="job-title">{title_content}</h3>
           {detail_content}
+          {render_feedback_buttons(job.job_id, feedback, insight.feedback_reasons if insight else ())}
+          {render_why(insight)}
         </div>
-        <span class="score {score_class}">Score {score}</span>
+        <div class="score-col">
+          <span class="score {score_class}" title="Keyword pre-filter score">Score {score}</span>
+          {render_preference_pill(insight)}
+        </div>
       </article>"""

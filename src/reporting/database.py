@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS analysis (
     analysis_version TEXT NOT NULL DEFAULT '1'
 );
 
+CREATE TABLE IF NOT EXISTS job_feedback (
+    job_id     TEXT PRIMARY KEY,
+    feedback   TEXT NOT NULL CHECK (feedback IN ('INTERESTING', 'NOT_INTERESTING')),
+    reasons    TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS processed_emails (
     message_id   TEXT PRIMARY KEY,
     processed_at TEXT NOT NULL
@@ -109,6 +116,13 @@ def initialize(path: str = DEFAULT_DB_FILE) -> None:
                 connection.execute("ALTER TABLE jobs ADD COLUMN email_content TEXT")
             if "content_type" not in columns:
                 connection.execute("ALTER TABLE jobs ADD COLUMN content_type TEXT")
+            feedback_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(job_feedback)")
+            }
+            if "reasons" not in feedback_columns:
+                connection.execute(
+                    "ALTER TABLE job_feedback ADD COLUMN reasons TEXT NOT NULL DEFAULT '[]'"
+                )
             _backfill_content_type(connection)
             import_legacy_csv(connection, Path(path).parent)
         finally:

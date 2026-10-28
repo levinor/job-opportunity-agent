@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from api.routers import analysis, pages, review, sync
+from api.routers import analysis, feedback, pages, review, sync
 
 app = FastAPI(title="Job opportunity agent", docs_url=None, redoc_url=None)
 
@@ -13,6 +13,7 @@ app.include_router(review.router)
 app.include_router(pages.router)
 app.include_router(analysis.router)
 app.include_router(sync.router)
+app.include_router(feedback.router)
 
 
 @app.get("/health")

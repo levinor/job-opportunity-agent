@@ -7,9 +7,9 @@ Creating an IA agent to review job opportunity emails from Gmail account
 job-opportunity-agent/
 ├── run.py             # single entry point: API + sync + pages + browser
 ├── sync.py            # Gmail -> extract -> score -> persist (future scheduled use)
-├── analyze.py         # deep analysis of SELECTED jobs (fetch page + OpenAI)
+├── analyze.py         # legacy deep analysis of SELECTED jobs (fetch page + OpenAI)
 ├── migrate.py         # imports legacy CSV files into SQLite (also automatic)
-├── src/api/           # minimal FastAPI backend (review + analysis pages, review API)
+├── src/api/           # minimal FastAPI backend (review + preferences pages, feedback API)
 ├── src/services/      # sync, selection, dashboard state, page and analysis services
 ├── src/reporting/     # SQLite access and repositories (jobs and analyses)
 ├── data/job_opportunities.db  # SQLite database: the only source of truth
@@ -44,18 +44,22 @@ DISCOVERED -> REVIEWED_OUT
   `last_seen` and `score`; their status is never reset.
 - `REVIEWED_OUT`: the user reviewed the job and decided not to send it to AI.
   It never shows up in the review page again.
-- The review page lists **only** `DISCOVERED` jobs.
-- "Analyze Selected" (review page) or `python analyze.py` runs, synchronously and
-  one by one, for every `SELECTED` job: `ANALYZING` -> download the offer URL
-  (`JobDescriptionFetcher`, requests + BeautifulSoup) -> `OpenAIJobAnalyzer` ->
-  save in `analysis` -> `ANALYZED`. If a job fails (page not downloadable, login
-  wall, OpenAI error) it goes back to `SELECTED` and the rest continue. It can
-  take several minutes; there is no queue or progress. Needs `OPENAI_API_KEY`;
-  the model comes from `ai.model` in `src/config/config.json`.
-- The analysis page (`/analysis`) lists **only** `ANALYZED` jobs, ordered by
-  `deep_score` desc (Apply / Reject buttons are visual placeholders for now).
-- Analyses live in the `analysis` table (one row per `job_id`), managed by
-  `AnalysisRepository`.
+- The review page (`/review`) lists **only** `DISCOVERED` jobs, pre-filtered by
+  title keywords (`JobScorer`), and is the main screen: every card has
+  👍 Interesting / 👎 Not Interesting buttons (stored in `job_feedback`), a
+  "Why this job was recommended" explanation, and the `preference_score` /
+  final score learned from that feedback. Feedback never changes a job's status.
+  Each decision can carry optional reason tags (e.g. Too hands-on, Consulting,
+  Company, Location, Stack / Right level, Remote…). With tags, the decision only
+  teaches the matching features (title family, company, location/remote, stack
+  words); without tags it teaches all of them.
+- `/preferences` shows the profile learned from the feedback (liked / rejected
+  titles, companies, locations, role families, remote ratio, accept rate).
+- The deep analysis (`python analyze.py`, `POST /analysis/run`) is **legacy**:
+  job sites block automatic access to descriptions, so the UI no longer uses it
+  and there is no analysis page. For every `SELECTED` job it still runs
+  `ANALYZING` -> download the offer URL -> `OpenAIJobAnalyzer` -> save in
+  `analysis` -> `ANALYZED`. Needs `OPENAI_API_KEY`.
 
 ## Usage
 
@@ -89,13 +93,14 @@ old read-only token the sync still works and just reports that marking failed.
 
 ```
 python sync.py      # only Gmail -> extract -> score -> persist
-python analyze.py   # analyze SELECTED jobs (same process as "Analyze Selected")
+python analyze.py   # legacy: deep analysis of SELECTED jobs
 ```
 
-Pages are served by the API so that "Send to AI" can call the real endpoint on
-the same origin; opening a saved copy through `file://` cannot save the review.
+Pages are served by the API so that the 👍 / 👎 buttons can call the real
+endpoint (`POST /feedback/{job_id}`) on the same origin; a saved copy opened
+through `file://` cannot save feedback.
 
-### `POST /review/complete`
+### `POST /review/complete` (legacy)
 
 ```json
 { "selected": ["job_id_1", "job_id_2"], "reviewed": ["..."] }
