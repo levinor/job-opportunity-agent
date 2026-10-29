@@ -12,3 +12,6 @@ reports/*
 debug/
 !reports/.gitkeep
 data/job_opportunities.db.bak
+
+frontend/node_modules/
+frontend/dist/

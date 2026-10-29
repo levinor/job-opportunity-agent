@@ -8,17 +8,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "backend"))
 os.chdir(ROOT)
 
 from gmail.gmail_client import GmailClient  # noqa: E402
 from jobs.job_scorer import JobScorer  # noqa: E402
-from reporting.job_repository import JobRepository  # noqa: E402
+from repositories.job_repository import JobRepository  # noqa: E402
 from services.job_sync_service import JobSyncService, SyncResult  # noqa: E402
 
 
 def run_sync(on_progress=None, on_step=None) -> SyncResult:
-    with open("src/config/config.json", encoding="utf-8") as f:
+    with open("backend/config/config.json", encoding="utf-8") as f:
         config = json.load(f)
 
     service = JobSyncService(GmailClient(), JobRepository(), JobScorer())
@@ -43,7 +43,7 @@ def describe(result: SyncResult) -> str:
     if result.mark_read_error:
         text += (
             ". Emails could not be marked as read; regenerate the Gmail token "
-            f"with python src/auth/getToken.py ({result.mark_read_error})"
+            f"with python backend/auth/getToken.py ({result.mark_read_error})"
         )
     return text + "."
 

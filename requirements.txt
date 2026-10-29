@@ -6,3 +6,6 @@ openai
 python-dotenv
 beautifulsoup4
 requests
+python-multipart
+pypdf
+python-docx

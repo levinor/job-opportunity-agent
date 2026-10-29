@@ -1,0 +1,241 @@
+export type Feedback = "INTERESTING" | "NOT_INTERESTING";
+
+export type Stage =
+  | "DISCOVERED"
+  | "SAVED"
+  | "APPLIED"
+  | "FIRST_INTERVIEW"
+  | "TECHNICAL_INTERVIEW"
+  | "FINAL_INTERVIEW"
+  | "OFFER"
+  | "REJECTED"
+  | "ACCEPTED";
+
+export const STAGES: Stage[] = [
+  "DISCOVERED",
+  "SAVED",
+  "APPLIED",
+  "FIRST_INTERVIEW",
+  "TECHNICAL_INTERVIEW",
+  "FINAL_INTERVIEW",
+  "OFFER",
+  "REJECTED",
+  "ACCEPTED",
+];
+
+export const STAGE_LABELS: Record<Stage, string> = {
+  DISCOVERED: "Discovered",
+  SAVED: "Saved",
+  APPLIED: "Applied",
+  FIRST_INTERVIEW: "First interview",
+  TECHNICAL_INTERVIEW: "Technical interview",
+  FINAL_INTERVIEW: "Final interview",
+  OFFER: "Offer",
+  REJECTED: "Rejected",
+  ACCEPTED: "Accepted",
+};
+
+export interface RankedJob {
+  job_id: string;
+  title: string;
+  company: string | null;
+  location: string | null;
+  url: string | null;
+  source: string;
+  work_mode: "remote" | "hybrid" | "onsite";
+  country: string;
+  original_score: number | null;
+  preference_score: number | null;
+  score: number;
+  ai_score: number | null;
+  ai_evaluated: boolean;
+  match_percentage: number;
+  recommendation: string;
+  strengths: string[];
+  concerns: string[];
+  red_flags: string[];
+  feedback: Feedback | null;
+  feedback_reasons: string[];
+  stage: Stage;
+  stage_seconds: number;
+  first_seen: string | null;
+}
+
+export interface Stats {
+  total: number;
+  strong_matches: number;
+  unrated: number;
+  liked: number;
+  disliked: number;
+  active_applications: number;
+}
+
+export interface StageChange {
+  job_id: string;
+  from_stage: Stage | null;
+  to_stage: Stage;
+  changed_at: string;
+  note: string | null;
+  duration_seconds: number | null;
+}
+
+export interface KanbanColumn {
+  key: string;
+  label: string;
+  stages: Stage[];
+  count: number;
+  jobs: RankedJob[];
+}
+
+export interface Board {
+  counts: Record<Stage, number>;
+  columns: KanbanColumn[];
+  average_seconds_per_stage: Partial<Record<Stage, number>>;
+}
+
+export interface CurrentPosition {
+  title: string;
+  responsibilities: string;
+  years_of_experience: number | null;
+  leadership_experience: string;
+  architecture_experience: string;
+  people_management_experience: string;
+}
+
+export const SENIORITIES = ["Senior", "Lead", "Staff", "Principal", "Director"] as const;
+export const TIMELINES = ["Immediately", "6 months", "1 year", "2 years"] as const;
+export const COMPANY_STAGES = ["Startup", "Scale-up", "Product company", "Enterprise", "Consulting"] as const;
+export const COMPANY_SIZES = ["1-50", "50-200", "200-1000", "1000+"] as const;
+
+export interface CareerDirection {
+  promotion_signals: string;
+  lateral_signals: string;
+  backward_signals: string;
+  more_of: string;
+  less_of: string;
+  known_for_in_five_years: string;
+}
+
+export interface Compensation {
+  expected_min: number | null;
+  expected_max: number | null;
+  currency: string;
+  nice_to_have: number | null;
+  dream: number | null;
+  bonus_importance: number | null;
+}
+
+export interface CandidateProfile {
+  desired_roles: string[];
+  preferred_responsibilities: string[];
+  preferred_company_types: string[];
+  preferred_work_style: string[];
+  preferred_locations: string[];
+  career_goals: string[];
+  hard_red_flags: string[];
+  soft_red_flags: string[];
+  growth_expectations: string;
+  cv_text: string;
+  current_position: CurrentPosition;
+  target_role: { desired_seniority: string; desired_timeline: string };
+  priorities: Record<string, number>;
+  company_preferences: { stages: string[]; sizes: string[]; industries: string[] };
+  compensation: Compensation;
+  career_direction: CareerDirection;
+  professional_story: string;
+}
+
+export interface Completeness {
+  percent: number;
+  sections: { key: string; label: string; percent: number }[];
+  missing_important: string[];
+}
+
+export interface LearningStatus {
+  inferences: { text: string; kind: "positive" | "negative"; evidence: number }[];
+  based_on_decisions: number;
+  current_decisions: number;
+  stale: boolean;
+  updated_at: string | null;
+}
+
+export interface EvaluationHistory {
+  offers_liked: number;
+  offers_disliked: number;
+  applications_sent: number;
+  interviews_reached: number;
+  offers_received: number;
+  weekly_feedback: { week: string; liked: number; disliked: number }[];
+}
+
+export interface StoredEvaluation {
+  job_id: string;
+  description: string;
+  match_score: number;
+  recommendation: string;
+  strengths: string[];
+  concerns: string[];
+  red_flags: string[];
+  key_questions: string[];
+  verdict: string;
+  summary: string;
+  model: string;
+  evaluated_at: string;
+}
+
+export interface Named {
+  name: string;
+  count: number;
+}
+
+export interface Learning {
+  metrics: {
+    total: number;
+    interesting: number;
+    rejected: number;
+    accepted_pct: number;
+    rejected_pct: number;
+    remote_ratio_pct: number;
+    hands_on_rejections: number;
+    avg_score_when_rated: Record<Feedback, number | null>;
+  };
+  patterns: { kind: "positive" | "negative"; text: string; evidence: number }[];
+  liked_titles: Named[];
+  rejected_titles: Named[];
+  liked_companies: Named[];
+  rejected_companies: Named[];
+  preferred_locations: Named[];
+  liked_reasons: Named[];
+  rejected_reasons: Named[];
+  role_families: { family: string; liked: number; rejected: number }[];
+  recent: {
+    job_id: string;
+    title: string;
+    company: string | null;
+    feedback: Feedback;
+    reasons: string[];
+    timestamp: string;
+    score_when_rated: number | null;
+  }[];
+}
+
+// Reason tags offered after a decision (mirrors backend/models/job_feedback.py).
+export const REASONS: Record<Feedback, { value: string; label: string }[]> = {
+  INTERESTING: [
+    { value: "LEVEL", label: "Right level" },
+    { value: "COMPANY", label: "Company" },
+    { value: "REMOTE", label: "Remote" },
+    { value: "STACK", label: "Stack" },
+  ],
+  NOT_INTERESTING: [
+    { value: "HANDS_ON", label: "Too hands-on" },
+    { value: "CONSULTING", label: "Consulting" },
+    { value: "COMPANY", label: "Company" },
+    { value: "LOCATION", label: "Location" },
+    { value: "ONSITE", label: "On-site / hybrid" },
+    { value: "TOO_JUNIOR", label: "Too junior" },
+    { value: "SALARY", label: "Salary" },
+    { value: "STACK", label: "Stack" },
+    { value: "CLOSED", label: "No longer accepting applications" },
+  ],
+};

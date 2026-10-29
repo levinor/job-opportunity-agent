@@ -9,12 +9,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "backend"))
 os.chdir(ROOT)
 
-from reporting import database  # noqa: E402
-from reporting.analysis_repository import AnalysisRepository  # noqa: E402
-from reporting.job_repository import JobRepository  # noqa: E402
+from repositories import database  # noqa: E402
+from repositories.analysis_repository import AnalysisRepository  # noqa: E402
+from repositories.job_repository import JobRepository  # noqa: E402
 
 
 def main() -> int:
