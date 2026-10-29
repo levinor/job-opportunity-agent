@@ -88,17 +88,32 @@ and *Evaluation history* (liked/disliked, applications, interviews, offers).
 ## AI evaluation (OpenAI)
 
 Open a job (`/jobs/:id`), paste its description and press **Evaluate with AI**.
-`JobEvaluatorAgent` compares it with your profile, growth expectations and CV
-(Profile page) plus the patterns learned from your feedback, and returns
-`match_score`, `recommendation`, `summary`, `strengths`, `concerns`, `red_flags`,
-`key_questions` (3-5 interview questions) and `verdict` (career coach verdict).
-The prompt (`prompts/job_evaluator_system.md`) asks for a holistic, career-coach judgement
-(trajectory, scope of influence, ownership vs management, business alignment, title vs scope;
-hands-on coding is judged by whether it enables technical leadership) instead of a weighted score.
-`recommendation` holds the career classification: Strong Promotion, Promotion, Growth Opportunity,
-Lateral Move, Lateral Move With Concerns or Step Backwards. The result is stored in `job_evaluation`; for evaluated jobs that
-score **replaces** the heuristic one in the ranking (the keyword and preference
-scores stay visible in the detail). Prompts live in `backend/prompts/`.
+`JobEvaluatorAgent` runs a multi-stage pipeline (each stage is an agent with typed input/output in
+`models/evaluation_pipeline.py` and its own prompt in `backend/prompts/`):
+
+1. **JobAnalysisAgent** reads only the description and returns a structured job profile: scope,
+   title level vs real career level, and ten 0-10 signals (hands-on, architecture ownership,
+   technical leadership, people management, business/strategic/cross-team influence, mentoring,
+   delivery focus, remote flexibility). Every signal has a confidence and verbatim quotes; quotes
+   that are not really in the text are dropped and the signal becomes "low confidence" (unknown).
+   Login/cookie/marketing text is rejected here.
+2. **CandidateProfileAgent** normalises your profile into stable facts (desired level, prefers
+   architecture / cross-team scope / people management, accepts hands-on with leadership...).
+   It is cached (`structured_candidate_profile`) and regenerated only when the profile changes.
+3. **CareerCoachAgent** receives both structured profiles plus *signals* (feedback history,
+   learned preferences), reasons about trade-offs first, then scores six dimensions
+   (career progression, architecture, technical leadership, organizational influence, business
+   impact, lifestyle; 0-100 each) and gives the overall `match_score`, the career classification
+   (`recommendation`: Strong Promotion ... Step Backwards), strengths, concerns, red flags,
+   key questions and verdict.
+
+Everything is stored in `job_evaluation` (`dimension_scores`, `job_analysis`, `candidate_profile`,
+`evaluation_reasoning`) and shown under **Evaluation Debug** in the job detail, where every dimension
+expands to "Why did AI reach this conclusion?" with the extracted evidence. Future inputs (liked /
+disliked examples, comparables) go into `EvaluationSignals`, so the stages do not change. For evaluated
+jobs the score **replaces** the heuristic one in the ranking. The three stages use the model selected in
+Settings → AI; a stronger model (Balanced / Premium preset) reasons noticeably better than `gpt-4o-mini`.
+Old evaluations stay valid; re-evaluate to get dimensions and evidence.
 
 Create a git-ignored `.env` in the project root:
 
@@ -119,6 +134,21 @@ To add one (Azure, Anthropic, Gemini): implement `is_configured`, `list_models` 
 `complete_json`, set `available = True` and `default_presets`, and register it in
 `registry.py`. Agents depend only on `LLMClient`, so no agent or UI change is needed.
 Your CV text and the description are sent to the provider only when you press the button.
+
+### Evaluation traces and feedback (Settings → Diagnostics)
+
+Every LLM call is stored in `evaluation_traces` (evaluation_id, timestamp, provider, model,
+system/user prompt, raw input, raw output, parsed output, tokens, duration, success, error).
+One evaluation = one *run* (`evaluation_id`, also saved with the evaluation) of 2–3 calls
+(job_analysis, candidate_profile, career_coach); CV extraction calls get their own run.
+Retention (`diagnostics_settings`) keeps the last N **runs** (default 200) and can clean up
+automatically after each evaluation; "Clean up now" and "Clear all" are also available.
+Endpoints: `GET /api/diagnostics/runs[/{id}]`, `GET/PUT /api/diagnostics/settings`,
+`GET /api/diagnostics/stats`, `POST /api/diagnostics/cleanup`, `DELETE /api/diagnostics/traces`.
+
+The AI evaluation card asks "Was this evaluation helpful?" (👍/👎 + optional comment), stored in
+`evaluation_feedback` linked to `evaluation_id` (`PUT/GET /api/evaluations/{id}/feedback`) for
+future learning. Traces contain your CV/profile text; they stay in the local database.
 
 ## Testing helper
 

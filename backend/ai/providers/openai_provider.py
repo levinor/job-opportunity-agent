@@ -1,7 +1,13 @@
 """OpenAI (api.openai.com) provider. Reads OPENAI_API_KEY from the environment / .env."""
 import os
 
-from ai.providers.base import AIProvider, CompletionRequest, NotConfiguredError, ProviderError
+from ai.providers.base import (
+    AIProvider,
+    CompletionRequest,
+    CompletionResult,
+    NotConfiguredError,
+    ProviderError,
+)
 
 # Ids that are not chat models and would only clutter the dropdown.
 _EXCLUDED = (
@@ -43,7 +49,7 @@ class OpenAIProvider(AIProvider):
             if id_.startswith(_CHAT_PREFIXES) and not any(word in id_ for word in _EXCLUDED)
         )
 
-    def complete_json(self, request: CompletionRequest) -> str:
+    def complete_json(self, request: CompletionRequest) -> CompletionResult:
         from openai import BadRequestError
 
         client = self._client()
@@ -67,8 +73,13 @@ class OpenAIProvider(AIProvider):
             del arguments["temperature"]
             response = client.chat.completions.create(**arguments)
         content = response.choices[0].message.content
+        usage = response.usage
         if not content:
             raise ProviderError(
                 "The model returned an empty answer; if it is a reasoning model, raise max_tokens in Settings → AI."
             )
-        return content
+        return CompletionResult(
+            text=content,
+            input_tokens=getattr(usage, "prompt_tokens", None),
+            output_tokens=getattr(usage, "completion_tokens", None),
+        )

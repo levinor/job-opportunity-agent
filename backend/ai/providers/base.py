@@ -26,6 +26,13 @@ class CompletionRequest:
     max_tokens: int
 
 
+@dataclass(frozen=True)
+class CompletionResult:
+    text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
 class AIProvider(ABC):
     name: str  # stable identifier stored in the settings (e.g. "openai")
     label: str  # human-readable name shown in the UI
@@ -43,5 +50,5 @@ class AIProvider(ABC):
         """Model ids currently offered by the vendor, retrieved dynamically."""
 
     @abstractmethod
-    def complete_json(self, request: CompletionRequest) -> str:
-        """Return the raw JSON text answer of the model."""
+    def complete_json(self, request: CompletionRequest) -> CompletionResult:
+        """Return the model's raw JSON text answer plus the token usage, when reported."""

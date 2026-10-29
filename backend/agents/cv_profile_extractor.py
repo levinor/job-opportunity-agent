@@ -9,6 +9,7 @@ import json
 
 from pydantic import BaseModel, Field, ValidationError
 
+from agents.common import parse_traced
 from agents.llm_client import LLMClient
 from models.candidate_profile import CurrentPosition
 from prompts.loader import load_prompt
@@ -34,8 +35,14 @@ class CvProfileExtractorAgent:
         cv = cv_text.strip()
         if len(cv) < MIN_CV_CHARS:
             raise CvExtractionError("Upload a CV first (it is empty or too short).")
-        raw = self.client.complete_json(load_prompt("cv_profile_system"), f"CV\n{cv[:MAX_CV_CHARS]}")
-        try:
-            return CvProfileSuggestion.model_validate(json.loads(raw))
-        except (ValueError, TypeError, ValidationError):
-            raise CvExtractionError("The model returned an unusable answer. Try again.") from None
+        raw = self.client.complete_json(
+            load_prompt("cv_profile_system"), f"CV\n{cv[:MAX_CV_CHARS]}", stage="cv_extraction", raw_input=cv[:MAX_CV_CHARS]
+        )
+
+        def parse() -> CvProfileSuggestion:
+            try:
+                return CvProfileSuggestion.model_validate(json.loads(raw))
+            except (ValueError, TypeError, ValidationError):
+                raise CvExtractionError("The model returned an unusable answer. Try again.") from None
+
+        return parse_traced(self.client, parse)

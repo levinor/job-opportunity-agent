@@ -1,25 +1,41 @@
-"""JobEvaluatorAgent: scores one offer against the candidate (profile, CV, growth goals) and past feedback.
+"""JobEvaluatorAgent: orchestrates the multi-stage evaluation of one offer.
 
-Why it exists: it is the single place where "evaluate a job with an LLM" lives.
-Prompts come from ``/prompts`` and the model from ``llm_client`` (the provider and
-model selected in Settings → AI),
-so web routes never see prompts or providers. Job descriptions are frequently
-unreachable, so the agent only runs on a description the user pasted: it
-refuses to call the model when there is no real description (saves tokens and
-avoids invented details).
+    description ──▶ JobAnalysisAgent ──▶ StructuredJobProfile ──┐
+    candidate   ──▶ CandidateProfileAgent ──▶ StructuredCandidateProfile ─┼─▶ CareerCoachAgent ─▶ JobEvaluation
+    feedback & learned preferences ──▶ EvaluationSignals ───────┘
+
+Why it exists: it is the single place that knows the order of the stages; each stage is an
+independent agent with a typed input/output (``models/evaluation_pipeline.py``). Reasoning
+quality comes from separating *reading the offer* (evidence-backed), *understanding the candidate*
+(normalised, cached) and *judging the trade-offs* (coach). Prompts live in ``/prompts``, the model
+comes from ``llm_client`` (Settings → AI), and routes never see any of it.
+
+Job descriptions are frequently unreachable, so the agent only runs on a description the user
+pasted, and returns "Insufficient information" without any model call when it is too short, or
+after stage 1 when the text turns out not to be a job description.
 """
-import json
+from typing import Callable
 
 from pydantic import BaseModel, Field
 
+from agents.candidate_profile_agent import CandidateProfileAgent
+from agents.candidate_rendering import render_profile, signals_from_context
+from agents.career_coach_agent import CLASSIFICATIONS, CareerCoachAgent
+from agents.job_analysis_agent import JobAnalysisAgent
 from agents.llm_client import LLMClient
 from models.candidate_context import CandidateContext
-from prompts.loader import load_prompt
+from models.evaluation_pipeline import CoachInput, EvaluationSignals, StructuredCandidateProfile
 
 MIN_DESCRIPTION_CHARS = 200
-MAX_CV_CHARS = 12_000
+PIPELINE_VERSION = 2
 
 INSUFFICIENT = "Insufficient information"
+
+__all__ = ["CLASSIFICATIONS", "INSUFFICIENT", "MIN_DESCRIPTION_CHARS", "JobEvaluation", "JobEvaluationInput", "JobEvaluatorAgent"]
+
+# Turns the candidate context into its normalised profile. The service layer injects a cached
+# implementation; the default regenerates it on every call.
+CandidateProfileProvider = Callable[[CandidateContext], StructuredCandidateProfile]
 
 
 class JobEvaluationInput(BaseModel):
@@ -32,25 +48,20 @@ class JobEvaluationInput(BaseModel):
 
 
 class JobEvaluation(BaseModel):
+    """The explainability artifact: the verdict plus everything that led to it."""
+
     match_score: int = Field(ge=0, le=100)
-    recommendation: str = ""
+    recommendation: str = ""  # the Career Classification (Strong Promotion ... Step Backwards)
     strengths: list[str] = Field(default_factory=list)
     concerns: list[str] = Field(default_factory=list)
     red_flags: list[str] = Field(default_factory=list)
     key_questions: list[str] = Field(default_factory=list)
     verdict: str = ""
     summary: str = ""
-
-
-# Allowed values of JobEvaluation.recommendation (the career classification).
-CLASSIFICATIONS = (
-    "Strong Promotion",
-    "Promotion",
-    "Growth Opportunity",
-    "Lateral Move",
-    "Lateral Move With Concerns",
-    "Step Backwards",
-)
+    dimension_scores: dict[str, int] = Field(default_factory=dict)
+    job_analysis: dict = Field(default_factory=dict)  # stage 1: StructuredJobProfile
+    candidate_profile: dict = Field(default_factory=dict)  # stage 2: StructuredCandidateProfile
+    evaluation_reasoning: dict = Field(default_factory=dict)  # stage 3: coach reasoning
 
 
 def insufficient(reason: str = "Insufficient job information available") -> JobEvaluation:
@@ -62,108 +73,72 @@ def insufficient(reason: str = "Insufficient job information available") -> JobE
     )
 
 
-def _lines(values: list[str]) -> str:
-    return "\n".join(f"- {v}" for v in values) or "(not provided)"
-
-
-def render_context(c: CandidateContext) -> str:
-    """Turns the CandidateContext into the text block of the prompt."""
-    pos, role, comp, dirn = c.current_position, c.target_role, c.compensation, c.career_direction
-    company = c.company_preferences
-    answers = [
-        ("Feels like a promotion", dirn.promotion_signals),
-        ("Feels lateral", dirn.lateral_signals),
-        ("Feels like a step backwards", dirn.backward_signals),
-        ("Wants to do more of", dirn.more_of),
-        ("Wants to do less of", dirn.less_of),
-        ("Wants to be known for (5 years)", dirn.known_for_in_five_years),
-    ]
-    salary = (
-        f"{comp.expected_min or '?'}-{comp.expected_max or '?'} {comp.currency}"
-        if comp.expected_min or comp.expected_max
-        else "(not provided)"
-    )
-    feedback = "\n".join(
-        f"- {i.feedback}: {i.title} @ {i.company or 'unknown'}"
-        + (f" (reasons: {', '.join(i.reasons)})" if i.reasons else "")
-        for i in c.historical_feedback
-    )
-    missing = (
-        "Important profile data is missing (" + ", ".join(c.missing_important) + "). "
-        "Mention in 'concerns' that precision is reduced because of it."
-        if c.missing_important
-        else "(profile complete enough)"
-    )
-    return "\n\n".join(
-        [
-            f"PROFILE COMPLETENESS: {c.completeness_percent}%\n{missing}",
-            "CURRENT POSITION\n"
-            f"Title: {pos.title or '?'}; years of experience: {pos.years_of_experience or '?'}\n"
-            f"Responsibilities: {pos.responsibilities or '?'}\n"
-            f"Leadership: {pos.leadership_experience or '?'}\n"
-            f"Architecture: {pos.architecture_experience or '?'}\n"
-            f"People management: {pos.people_management_experience or '?'}",
-            "TARGET ROLE\n"
-            f"Titles: {', '.join(c.desired_roles) or '(not provided)'}; "
-            f"seniority: {role.desired_seniority or '?'}; timeline: {role.desired_timeline or '?'}",
-            "CAREER PRIORITIES (weight 1-10)\n"
-            + ("\n".join(f"- {label}: {w}" for label, w in c.career_priorities) or "(not provided)"),
-            "CAREER DIRECTION\n"
-            + "\n".join(f"- {label}: {text or '(not answered)'}" for label, text in answers),
-            f"CAREER GOALS\n{_lines(c.career_goals)}\nGrowth expectations: {c.growth_expectations or '(not provided)'}",
-            "PREFERENCES\n"
-            f"Responsibilities: {', '.join(c.preferred_responsibilities) or '?'}\n"
-            f"Company types: {', '.join(c.preferred_company_types) or '?'}; "
-            f"stages: {', '.join(company.stages) or '?'}; sizes: {', '.join(company.sizes) or '?'}; "
-            f"industries: {', '.join(company.industries) or '?'}\n"
-            f"Work style: {', '.join(c.preferred_work_style) or '?'}; "
-            f"locations: {', '.join(c.preferred_locations) or '?'}",
-            f"HARD RED FLAGS (strong penalty)\n{_lines(c.hard_red_flags)}\n"
-            f"SOFT RED FLAGS (moderate penalty)\n{_lines(c.soft_red_flags)}",
-            f"COMPENSATION\nExpected: {salary}; nice-to-have: {comp.nice_to_have or '?'}; "
-            f"dream: {comp.dream or '?'}; bonus importance: {comp.bonus_importance or '?'}/10",
-            f"PROFESSIONAL STORY\n{c.professional_story or '(not provided)'}",
-            f"CV\n{c.cv[:MAX_CV_CHARS] or '(not provided)'}",
-            f"LEARNED PREFERENCES\n{_lines(c.learning_profile)}",
-            f"HISTORICAL FEEDBACK (most recent first)\n{feedback or '(none yet)'}",
-        ]
-    )
-
-
 class JobEvaluatorAgent:
-    def __init__(self, client: LLMClient) -> None:
+    def __init__(
+        self, client: LLMClient, candidate_profile_provider: CandidateProfileProvider | None = None
+    ) -> None:
         self.client = client
+        self.job_agent = JobAnalysisAgent(client)
+        self.candidate_agent = CandidateProfileAgent(client)
+        self.coach = CareerCoachAgent(client)
+        self.candidate_profile_provider = candidate_profile_provider or (
+            lambda context: self.candidate_agent.build(render_profile(context))
+        )
 
-    def evaluate(self, data: JobEvaluationInput) -> JobEvaluation:
+    def evaluate(
+        self, data: JobEvaluationInput, extra_signals: EvaluationSignals | None = None
+    ) -> JobEvaluation:
+        """``extra_signals`` lets future features add context (comparables, liked offers...)."""
         description = (data.job_description or "").strip()
         if len(description) < MIN_DESCRIPTION_CHARS:
             return insufficient()
 
-        system_prompt = load_prompt("job_evaluator_system")
-        user_prompt = self.build_user_prompt(data, description)
-        raw = self.client.complete_json(system_prompt, user_prompt)
-        return self.parse(raw)
+        job = self.job_agent.analyze(data.title, data.company, data.location, description)
+        if not job.is_job_description:
+            return insufficient(job.insufficient_reason or "Insufficient job information available")
 
-    @staticmethod
-    def build_user_prompt(data: JobEvaluationInput, description: str) -> str:
-        return load_prompt("job_evaluator_user").format(
-            candidate=render_context(data.context),
-            title=data.title,
-            company=data.company or "unknown",
-            location=data.location or "unknown",
-            description=description,
+        candidate = self.candidate_profile_provider(data.context)
+        signals = signals_from_context(data.context)
+        if extra_signals:
+            signals = _merge(signals, extra_signals)
+
+        result = self.coach.coach(
+            CoachInput(
+                title=data.title,
+                company=data.company,
+                location=data.location,
+                job=job,
+                candidate=candidate,
+                signals=signals,
+            )
+        )
+        reasoning = result.reasoning.model_dump()
+        reasoning["pipeline_version"] = PIPELINE_VERSION
+        reasoning["signals_used"] = {
+            "historical_feedback": len(signals.historical_feedback),
+            "learned_preferences": len(signals.learned_preferences),
+            "liked_examples": len(signals.liked_examples),
+            "disliked_examples": len(signals.disliked_examples),
+            "comparables": len(signals.comparables),
+        }
+        return JobEvaluation(
+            match_score=result.match_score,
+            recommendation=result.recommendation,
+            strengths=result.strengths,
+            concerns=result.concerns,
+            red_flags=result.red_flags,
+            key_questions=result.key_questions,
+            verdict=result.verdict,
+            summary=result.summary,
+            dimension_scores=result.dimension_scores,
+            job_analysis=job.model_dump(),
+            candidate_profile=candidate.model_dump(),
+            evaluation_reasoning=reasoning,
         )
 
-    @staticmethod
-    def parse(raw: str) -> JobEvaluation:
-        """Validate the model answer; anything malformed degrades to 'insufficient'."""
-        try:
-            payload = json.loads(raw)
-            payload["match_score"] = max(0, min(100, int(payload.get("match_score", 0))))
-            label = str(payload.get("recommendation", "")).strip()
-            payload["recommendation"] = next(
-                (c for c in (*CLASSIFICATIONS, INSUFFICIENT) if c.lower() == label.lower()), label
-            )
-            return JobEvaluation.model_validate(payload)
-        except (ValueError, TypeError, AttributeError):
-            return insufficient("The model returned an invalid answer")
+
+def _merge(base: EvaluationSignals, extra: EvaluationSignals) -> EvaluationSignals:
+    merged = base.model_copy(deep=True)
+    for field in EvaluationSignals.model_fields:
+        getattr(merged, field).extend(getattr(extra, field))
+    return merged

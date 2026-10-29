@@ -3,8 +3,11 @@
 Routes depend on these functions only, which keeps them thin and lets tests
 override any piece.
 """
+from agents.candidate_profile_agent import CandidateProfileAgent
 from agents.job_evaluator import JobEvaluatorAgent
 from agents.llm_client import build_llm_client
+from repositories.structured_candidate_profile_repository import StructuredCandidateProfileRepository
+from services.structured_candidate_profile_service import StructuredCandidateProfileService
 from repositories.feedback_repository import FeedbackRepository
 from repositories.evaluation_repository import EvaluationRepository
 from repositories.job_repository import JobRepository
@@ -57,8 +60,12 @@ def get_feedback_learning_service() -> FeedbackLearningService:
 
 
 def get_job_evaluation_service() -> JobEvaluationService:
+    client = build_llm_client()
+    candidate_profiles = StructuredCandidateProfileService(
+        CandidateProfileAgent(client), StructuredCandidateProfileRepository()
+    )
     return JobEvaluationService(
-        JobEvaluatorAgent(build_llm_client()),
+        JobEvaluatorAgent(client, candidate_profiles.get_or_build),
         JobRepository(),
         get_candidate_context_service(),
         EvaluationRepository(),

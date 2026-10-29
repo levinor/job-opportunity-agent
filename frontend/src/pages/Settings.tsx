@@ -22,6 +22,9 @@ export function Settings() {
         <NavLink to="/settings/ai" className={({ isActive }) => (isActive ? "tab active" : "tab")}>
           AI
         </NavLink>
+        <NavLink to="/settings/diagnostics" className={({ isActive }) => (isActive ? "tab active" : "tab")}>
+          Diagnostics
+        </NavLink>
       </nav>
       <Outlet />
     </>

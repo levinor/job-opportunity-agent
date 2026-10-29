@@ -78,8 +78,61 @@ CREATE TABLE IF NOT EXISTS job_evaluation (
     summary        TEXT NOT NULL DEFAULT '',
     key_questions  TEXT NOT NULL DEFAULT '[]',
     verdict        TEXT NOT NULL DEFAULT '',
+    dimension_scores     TEXT NOT NULL DEFAULT '{}',
+    job_analysis         TEXT NOT NULL DEFAULT '{}',
+    candidate_profile    TEXT NOT NULL DEFAULT '{}',
+    evaluation_reasoning TEXT NOT NULL DEFAULT '{}',
+    evaluation_id  TEXT NOT NULL DEFAULT '',
     model          TEXT NOT NULL DEFAULT '',
     evaluated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS structured_candidate_profile (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    source_hash TEXT NOT NULL,
+    data        TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+-- One row per LLM call. ``evaluation_id`` groups the calls (stages) of one evaluation run.
+CREATE TABLE IF NOT EXISTS evaluation_traces (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    evaluation_id TEXT NOT NULL,
+    job_id        TEXT,
+    stage         TEXT NOT NULL DEFAULT '',
+    timestamp     TEXT NOT NULL,
+    provider      TEXT NOT NULL DEFAULT '',
+    model         TEXT NOT NULL DEFAULT '',
+    system_prompt TEXT NOT NULL DEFAULT '',
+    user_prompt   TEXT NOT NULL DEFAULT '',
+    raw_input     TEXT NOT NULL DEFAULT '',
+    raw_output    TEXT NOT NULL DEFAULT '',
+    parsed_output TEXT,
+    input_tokens  INTEGER,
+    output_tokens INTEGER,
+    duration_ms   INTEGER NOT NULL DEFAULT 0,
+    success       INTEGER NOT NULL DEFAULT 1,
+    error_message TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_evaluation_traces_eval ON evaluation_traces(evaluation_id);
+
+CREATE TABLE IF NOT EXISTS diagnostics_settings (
+    id         INTEGER PRIMARY KEY CHECK (id = 1),
+    data       TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- "Was this evaluation helpful?" answers, kept even if the evaluation or its traces are deleted.
+CREATE TABLE IF NOT EXISTS evaluation_feedback (
+    evaluation_id TEXT PRIMARY KEY,
+    job_id        TEXT NOT NULL,
+    helpful       INTEGER NOT NULL,
+    comment       TEXT NOT NULL DEFAULT '',
+    match_score   INTEGER,
+    model         TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS learning_profile (
@@ -188,6 +241,17 @@ def initialize(path: str = DEFAULT_DB_FILE) -> None:
             if "verdict" not in evaluation_columns:
                 connection.execute(
                     "ALTER TABLE job_evaluation ADD COLUMN verdict TEXT NOT NULL DEFAULT ''"
+                )
+            for column in (
+                "dimension_scores", "job_analysis", "candidate_profile", "evaluation_reasoning"
+            ):
+                if column not in evaluation_columns:
+                    connection.execute(
+                        f"ALTER TABLE job_evaluation ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'"
+                    )
+            if "evaluation_id" not in evaluation_columns:
+                connection.execute(
+                    "ALTER TABLE job_evaluation ADD COLUMN evaluation_id TEXT NOT NULL DEFAULT ''"
                 )
             _backfill_content_type(connection)
             import_legacy_csv(connection, Path(path).parent)

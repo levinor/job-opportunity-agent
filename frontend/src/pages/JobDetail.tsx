@@ -3,6 +3,9 @@ import { Link, useParams } from "react-router-dom";
 import { api, useApi } from "../api";
 import { FeedbackButtons } from "../components/FeedbackButtons";
 import { StageSelect } from "../components/StageSelect";
+import { Collapsible } from "../components/Collapsible";
+import { EvaluationDebug } from "../components/EvaluationDebug";
+import { EvaluationFeedback } from "../components/EvaluationFeedback";
 import { recommendationTone } from "../components/JobTable";
 import { Badge, Card, ErrorBox, Loading, PageHeader, ScoreBadge } from "../components/ui";
 import { formatDate, formatDuration } from "../format";
@@ -185,6 +188,10 @@ export function JobDetail() {
                   <p>{evaluation.verdict}</p>
                 </section>
               )}
+              <EvaluationFeedback evaluationId={evaluation.evaluation_id} />
+              <Collapsible title="Evaluation Debug">
+                <EvaluationDebug evaluation={evaluation} />
+              </Collapsible>
             </Card>
           )}
         </div>

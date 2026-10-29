@@ -4,7 +4,7 @@ Why they exist: they prove the abstraction and show up (disabled) in Settings â†
 To implement one: fill in the three methods, set ``available = True`` and
 ``default_presets``; the UI and the agents need no change.
 """
-from ai.providers.base import AIProvider, CompletionRequest, NotConfiguredError
+from ai.providers.base import AIProvider, CompletionRequest, CompletionResult, NotConfiguredError
 
 
 class _FutureProvider(AIProvider):
@@ -16,7 +16,7 @@ class _FutureProvider(AIProvider):
     def list_models(self) -> list[str]:
         raise NotConfiguredError(f"The {self.label} provider is not implemented yet.")
 
-    def complete_json(self, request: CompletionRequest) -> str:
+    def complete_json(self, request: CompletionRequest) -> CompletionResult:
         raise NotConfiguredError(f"The {self.label} provider is not implemented yet.")
 
 

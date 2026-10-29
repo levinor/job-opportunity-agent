@@ -11,6 +11,7 @@ import { Profile } from "./pages/Profile";
 import { Rankings } from "./pages/Rankings";
 import { Settings, SettingsGeneral } from "./pages/Settings";
 import { SettingsAI } from "./pages/SettingsAI";
+import { SettingsDiagnostics } from "./pages/SettingsDiagnostics";
 import { StatsProvider } from "./stats";
 import "./styles.css";
 
@@ -30,6 +31,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="settings" element={<Settings />}>
               <Route index element={<SettingsGeneral />} />
               <Route path="ai" element={<SettingsAI />} />
+              <Route path="diagnostics" element={<SettingsDiagnostics />} />
             </Route>
             <Route path="*" element={<Dashboard />} />
           </Route>

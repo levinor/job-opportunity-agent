@@ -12,7 +12,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from routes import ai, analysis, evaluation, feedback, jobs, overview, pipeline, profile, review, sync
+from routes import ai, analysis, diagnostics, evaluation, feedback, jobs, overview, pipeline, profile, review, sync
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
@@ -25,7 +25,7 @@ app = FastAPI(title="AI Career Assistant", docs_url=None, redoc_url=None)
 # the frontend is served by this same app (or proxied by Vite in development).
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
-for module in (ai, jobs, evaluation, pipeline, profile, feedback, overview, review, analysis, sync):
+for module in (ai, jobs, evaluation, diagnostics, pipeline, profile, feedback, overview, review, analysis, sync):
     app.include_router(module.router)
 
 

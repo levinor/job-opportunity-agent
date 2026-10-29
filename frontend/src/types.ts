@@ -179,8 +179,103 @@ export interface StoredEvaluation {
   key_questions: string[];
   verdict: string;
   summary: string;
+  dimension_scores: Record<string, number>;
+  job_analysis: JobAnalysis | Record<string, never>;
+  candidate_profile: Record<string, unknown>;
+  evaluation_reasoning: EvaluationReasoning | Record<string, never>;
+  evaluation_id: string;
   model: string;
   evaluated_at: string;
+}
+
+export interface EvaluationFeedbackData {
+  evaluation_id: string;
+  helpful: boolean;
+  comment: string;
+  match_score: number | null;
+}
+
+export interface TraceRecord {
+  id: number;
+  stage: string;
+  timestamp: string;
+  provider: string;
+  model: string;
+  system_prompt: string;
+  user_prompt: string;
+  raw_input: string;
+  raw_output: string;
+  parsed_output: unknown;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  duration_ms: number;
+  success: boolean;
+  error_message: string | null;
+}
+
+export interface RunSummary {
+  evaluation_id: string;
+  job_id: string | null;
+  job_title: string | null;
+  timestamp: string;
+  provider: string;
+  model: string;
+  stages: number;
+  duration_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  success: boolean;
+  helpful: boolean | null;
+}
+
+export interface RunPage {
+  total: number;
+  runs: RunSummary[];
+}
+
+export interface RunDetail {
+  summary: RunSummary;
+  traces: TraceRecord[];
+}
+
+export interface DiagnosticsSettings {
+  keep_last: number;
+  auto_cleanup: boolean;
+}
+
+export interface TraceStats {
+  runs: number;
+  traces: number;
+  size_bytes: number;
+}
+
+export interface ScoredSignal {
+  score: number;
+  confidence: "high" | "medium" | "low";
+  reason: string;
+  evidence: string[];
+}
+
+export interface JobAnalysis {
+  role_summary: string;
+  title_level: string;
+  career_level: string;
+  scope: string;
+  scope_evidence: string[];
+  signals: Record<string, ScoredSignal>;
+  unknowns: string[];
+}
+
+export interface EvaluationReasoning {
+  trajectory: string;
+  trade_offs: string[];
+  hands_on_assessment: string;
+  scope_vs_title: string;
+  management_assessment: string;
+  uncertainties: string[];
+  dimension_notes: Record<string, string>;
+  pipeline_version?: number;
+  signals_used?: Record<string, number>;
 }
 
 export interface Named {

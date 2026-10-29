@@ -199,3 +199,32 @@ code { background: var(--panel-2); padding: 1px 6px; border-radius: 4px; }
 .preset:disabled { opacity: .5; cursor: not-allowed; }
 .preset.selected { background: #232a4d; border-color: var(--accent); }
 .save-row { display: flex; align-items: center; gap: 12px; }
+/* Evaluation debug */
+.eval-debug { display: grid; gap: 14px; }
+.dimension { display: grid; gap: 6px; }
+.dimension-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+.why summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.why summary:hover { color: var(--text); }
+.why-body { display: grid; gap: 8px; padding: 8px 0 4px 12px; border-left: 2px solid var(--border); margin-top: 6px; }
+.why-body p, .why-body ul { margin: 0; }
+.signal { display: grid; gap: 4px; }
+.signal-head { display: flex; gap: 8px; align-items: center; }
+.signal-score { color: var(--muted); font-size: 12px; }
+.evidence { margin: 0; padding: 4px 10px; color: var(--muted); font-size: 12px; border-left: 2px solid var(--accent); background: var(--panel-2); border-radius: 0 4px 4px 0; }
+/* Diagnostics + evaluation feedback */
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
+.check { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.field input[type="number"] { max-width: 140px; }
+.error-text { color: var(--bad); margin: 4px 0; }
+.eval-feedback { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border, #2a2f3a); }
+.eval-feedback h3 { margin: 0 0 6px; font-size: 13px; }
+.eval-feedback textarea { width: 100%; margin: 6px 0; }
+.eval-feedback .button.active { outline: 2px solid var(--accent); }
+.runs { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.run { border: 1px solid var(--border, #2a2f3a); border-radius: 6px; }
+.run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.run-title { font-weight: 600; }
+.run-body { padding: 4px 12px 12px; display: grid; gap: 10px; }
+.trace { background: var(--panel-2); border-radius: 6px; padding: 8px 12px; }
+.trace-block summary { cursor: pointer; margin: 4px 0; }
+.trace-block pre { white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; font-size: 12px; margin: 4px 0; }

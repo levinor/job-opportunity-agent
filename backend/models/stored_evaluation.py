@@ -18,5 +18,11 @@ class StoredEvaluation(BaseModel):
     key_questions: list[str] = Field(default_factory=list)
     verdict: str = ""
     summary: str = ""
+    # Explainability artifact of the multi-stage pipeline (empty for old evaluations).
+    dimension_scores: dict[str, int] = Field(default_factory=dict)
+    job_analysis: dict = Field(default_factory=dict)
+    candidate_profile: dict = Field(default_factory=dict)
+    evaluation_reasoning: dict = Field(default_factory=dict)
+    evaluation_id: str = ""  # ties this evaluation to its traces (Diagnostics) and feedback
     model: str = ""
     evaluated_at: str

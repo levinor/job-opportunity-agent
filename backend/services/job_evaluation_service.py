@@ -14,6 +14,7 @@ from agents.job_evaluator import (
     JobEvaluationInput,
     JobEvaluatorAgent,
 )
+from agents.trace_context import trace_run
 from models.job_opportunity import ContentType
 from models.stored_evaluation import StoredEvaluation
 from repositories.evaluation_repository import EvaluationRepository
@@ -69,7 +70,9 @@ class JobEvaluationService:
             raise EvaluationRejected(
                 f"The description is too short (minimum {MIN_DESCRIPTION_CHARS} characters)."
             )
-        result = self.agent.evaluate(self.build_input(job_id, description))
+        input_data = self.build_input(job_id, description)
+        with trace_run(str(job_id)) as run:
+            result = self.agent.evaluate(input_data)
         if result.recommendation == INSUFFICIENT:
             raise EvaluationRejected(
                 "The text does not look like a real job description, so it was not scored."
@@ -79,6 +82,7 @@ class JobEvaluationService:
                 job_id=str(job_id),
                 description=description,
                 evaluated_at=self.evaluation_repository.now(),
+                evaluation_id=run.evaluation_id,
                 model=getattr(self.agent.client, "model", "") or "",
                 **result.model_dump(),
             )
