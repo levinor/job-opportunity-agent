@@ -1,156 +1,140 @@
-# AI Career Assistant
+# Job Opportunity Agent
 
-Reads job-opportunity emails from Gmail, scores them, learns from your 👍/👎
-feedback and tracks your applications. React SPA + FastAPI JSON API + SQLite.
+[![CI](https://github.com/levinor/job-opportunity-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/levinor/job-opportunity-agent/actions/workflows/ci.yml)
 
-## Structure
+A local-first assistant that turns a mailbox full of job alerts into a ranked, explainable shortlist.
+It reads job emails from Gmail, extracts the offers with an LLM, ranks them against a candidate
+profile, learns from 👍/👎 feedback, and runs a three-stage AI evaluation of the offers worth a
+closer look.
 
+The question it tries to answer is not "do I match this job?" but **"does this job move me towards
+the career I want, and can I actually take it?"**
+
+**Stack:** Python, FastAPI, Pydantic, SQLite · React, TypeScript, Vite · OpenAI · Gmail API
+
+## How it works
+
+```mermaid
+flowchart LR
+    Gmail -->|incremental sync| Extract[LLM extraction<br/>+ link verification]
+    Extract --> DB[(SQLite)]
+    DB --> Rank[Ranking<br/>deterministic]
+    Profile[Candidate profile] --> Rank
+    Feedback[👍 / 👎 feedback] --> Rank
+    Rank --> UI[React UI]
+    UI -->|paste a description| Eval[AI evaluation<br/>3 stages]
+    Eval --> DB
+    Eval -.-> Traces[(LLM traces)]
 ```
-run.py / sync.py / analyze.py / migrate.py / reset_for_feedback_testing.py   # CLI entry points
-backend/
-├── app.py            # FastAPI app; serves frontend/dist and the /api routes
-├── dependencies.py   # composition root (builds services)
-├── routes/           # thin HTTP layer: jobs, pipeline, profile, feedback, overview, legacy
-├── services/         # ranking, pipeline, feedback learning, sync, evaluation orchestration
-├── repositories/     # SQLite schema + data access
-├── models/           # pydantic/dataclass models (pipeline, candidate profile, ranked job)
-├── agents/           # JobEvaluatorAgent + LLMClient (reads Settings → AI)
-├── prompts/          # prompt templates (never inline in routes)
-└── config/           # config.json
-frontend/             # React + Vite + TypeScript (persistent sidebar layout, dark theme)
-data/job_opportunities.db   # SQLite, git-ignored
+
+The AI evaluation separates *reading* the offer from *judging* it:
+
+```mermaid
+flowchart LR
+    D[Job description] --> A[1. Job analysis<br/>signals + quotes]
+    A --> V{Quotes really<br/>in the text?}
+    V -->|yes| C[3. Career coach]
+    V -->|no: downgraded<br/>to unknown| C
+    P[Candidate profile + CV] --> B[2. Candidate profile<br/>normalised, cached]
+    B --> C
+    F[Learned preferences] --> C
+    C --> R[Verdict, scores,<br/>trade-offs, questions]
 ```
 
-## Run
+## Design decisions
 
-```
+| Decision | Why | Trade-off |
+| --- | --- | --- |
+| **Three agents instead of one prompt** | In a single prompt, the job title and the tone of the ad biased the verdict. The analysis stage never sees the candidate, and the coach never sees the raw ad. | Up to three calls per evaluation; the candidate stage is cached until the profile changes. |
+| **Evidence is checked in code** | Every quote the model returns is searched for in the original description. If it isn't there, it is dropped, and a signal left without quotes becomes "unknown". | A correct but paraphrased quote is lost too. |
+| **The final score is deterministic** | The LLM supplies the professional fit; plain, tested code blends it with location, career projection and learned preferences. The UI shows the weight of each part. | The weights are hand-tuned. |
+| **Missing data is left out, not guessed** | A component with no data hands its weight to the others instead of adding a fake neutral 50. | Scores of sparse offers rest on fewer signals. |
+| **Hard constraints are separate from fit** | On-call duty, work authorization or clearance become a visible, capped penalty, so "great role, difficult conditions" does not look like "poor fit". | One more concept to explain in the UI. |
+| **Idempotent sync** | The jobs of an email and its "processed" mark are committed in one transaction. A crash neither loses jobs nor skips emails, and failed emails are retried. | An email that fails mid-way costs a second LLM call. |
+| **Agents depend on an `LLMClient` protocol** | Provider and model are settings, changed at runtime. Prompts, tokens, latency and errors of every agent call are traced. | Email extraction still calls OpenAI directly (see [limitations](#known-limitations)). |
+| **SQLite, one process** | It is a single-user tool holding personal data: nothing to deploy, and a backup is a file copy. | Not meant for several users. |
+
+### Final score
+
+| Component | Weight | Source |
+| --- | --- | --- |
+| Professional fit | 40% | AI evaluation, or title keywords until there is one |
+| Location feasibility | 20% | Work mode, office days, explicit residency requirements |
+| Career projection | 20% | Seniority of the role against the target |
+| Learned preferences | 20% | 👍/👎 history and reasons |
+
+The constraint risk (up to 15 points) is then subtracted.
+
+## Getting started
+
+You need Python 3.14 (the version it is developed and tested on), Node.js 22 or later, an OpenAI API
+key, and a Google Cloud OAuth client of type *Desktop app* with the Gmail API enabled.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python run.py            # prepares the frontend, then starts API + UI
+cp .env.example .env             # then set OPENAI_API_KEY
 ```
 
-On the first run, or after frontend changes, `run.py` installs the locked npm
-dependencies when needed and builds the React app. Node.js (including npm) is
-required only when a frontend build is needed.
+1. Save the OAuth client file as `backend/auth/credentials.json`.
+2. In Gmail, label your job alerts `JobSearch` (configurable in `backend/config/config.json`).
+3. Start it:
 
-Frontend dev mode (hot reload, proxies `/api` to port 8000):
-`python run.py` in one terminal and `cd frontend && npm run dev` in another.
-
-## Views
-
-Dashboard, Job Rankings (filters + global search), Job Pipeline (Kanban, stage
-counts, time per stage, history), Offers, Feedback Learning, Profile, Settings.
-
-## API (all under `/api`)
-
-- `GET /api/jobs`, `GET /api/jobs/{id}` – ranked jobs with filters and facets
-- `GET /api/pipeline`, `PUT /api/pipeline/{id}`, `GET /api/pipeline/{id}/history`, `GET /api/offers`
-- `GET|PUT /api/profile` – rich candidate profile (see "Profile" below)
-- `GET /api/profile/completeness|learning|history|context`, `POST /api/profile/learning/refresh`
-- `POST|DELETE /api/profile/cv` – upload (PDF/DOCX/TXT/MD) or remove the CV; only the extracted text is stored
-- `POST /api/profile/cv/extract` – the AI proposes *Current position* and *Professional story* from the stored CV (`CvProfileExtractorAgent`); nothing is saved until you press Save profile. The UI runs it after every CV upload (filling only empty fields) and offers "Regenerate profile from CV" (overwrites)
-- `GET|POST|DELETE /api/jobs/{id}/evaluation` – AI evaluation of a pasted description; `GET /api/ai/status`
-- `POST /api/feedback/{id}`, `GET /api/learning`
-- `GET /api/stats`, `/api/dashboard`, `/api/settings`
-- Legacy: `POST /api/analysis/run`, `POST /api/review/complete`, sync routes
-
-Pipeline stages (`pipeline_stage` / `pipeline_history`) are independent of the
-legacy `jobs.status`.
-
-## Scoring and learning
-
-Without AI, `score` blends keyword score (70%) and a preference score learned
-from feedback (30%); `match_percentage` measures fit with the stored candidate
-profile. Feedback is stored in `job_feedback` (`feedback`, `reasons`,
-`created_at`, `ai_score_when_rated`) and feeds pattern detection
-(`learning_patterns.py`). Rejection reasons such as "Salary" or "No longer
-accepting applications" count as decisions but teach no title/company/stack taste.
-
-## Profile (intelligence center)
-
-The profile is one JSON document (`candidate_profile`) with collapsible sections in the UI:
-current position, career goals (target roles, seniority, timeline, 11 weighted priorities 1-10),
-preferences (company stage/size/industries, work style, locations), **hard and soft red flags**,
-compensation, career direction (open questions), professional story and CV. Two read-only
-sections are generated: *Learning profile* (inferences from your 👍/👎, stored in `learning_profile`)
-and *Evaluation history* (liked/disliked, applications, interviews, offers).
-
-- Migration is automatic: the old `avoid_signals` list is split on load into `hard_red_flags`
-  (staff augmentation, body shopping, outsourcing) and `soft_red_flags`; every other field keeps
-  loading thanks to defaults. Nothing is lost.
-- Heuristic scoring is unchanged except red flags: each hard flag found in title/company/location
-  takes −30 (max −50), each soft flag −8 (max −20) from the keyword/profile score. AI scores are not penalised.
-- `services/profile_completeness.py` computes the completeness % and the missing important data;
-  the AI prompt tells the model to note reduced precision when something important is missing.
-- `CandidateContextService.build_candidate_context()` combines CV, story, priorities, direction,
-  roles, learned inferences and feedback into one `CandidateContext` (inspect it at
-  `GET /api/profile/context`). It is the single input of `JobEvaluatorAgent`.
-
-## AI evaluation (OpenAI)
-
-Open a job (`/jobs/:id`), paste its description and press **Evaluate with AI**.
-`JobEvaluatorAgent` runs a multi-stage pipeline (each stage is an agent with typed input/output in
-`models/evaluation_pipeline.py` and its own prompt in `backend/prompts/`):
-
-1. **JobAnalysisAgent** reads only the description and returns a structured job profile: scope,
-   title level vs real career level, and ten 0-10 signals (hands-on, architecture ownership,
-   technical leadership, people management, business/strategic/cross-team influence, mentoring,
-   delivery focus, remote flexibility). Every signal has a confidence and verbatim quotes; quotes
-   that are not really in the text are dropped and the signal becomes "low confidence" (unknown).
-   Login/cookie/marketing text is rejected here.
-2. **CandidateProfileAgent** normalises your profile into stable facts (desired level, prefers
-   architecture / cross-team scope / people management, accepts hands-on with leadership...).
-   It is cached (`structured_candidate_profile`) and regenerated only when the profile changes.
-3. **CareerCoachAgent** receives both structured profiles plus *signals* (feedback history,
-   learned preferences), reasons about trade-offs first, then scores six dimensions
-   (career progression, architecture, technical leadership, organizational influence, business
-   impact, lifestyle; 0-100 each) and gives the overall `match_score`, the career classification
-   (`recommendation`: Strong Promotion ... Step Backwards), strengths, concerns, red flags,
-   key questions and verdict.
-
-Everything is stored in `job_evaluation` (`dimension_scores`, `job_analysis`, `candidate_profile`,
-`evaluation_reasoning`) and shown under **Evaluation Debug** in the job detail, where every dimension
-expands to "Why did AI reach this conclusion?" with the extracted evidence. Future inputs (liked /
-disliked examples, comparables) go into `EvaluationSignals`, so the stages do not change. For evaluated
-jobs the score **replaces** the heuristic one in the ranking. The three stages use the model selected in
-Settings → AI; a stronger model (Balanced / Premium preset) reasons noticeably better than `gpt-4o-mini`.
-Old evaluations stay valid; re-evaluate to get dimensions and evidence.
-
-Create a git-ignored `.env` in the project root:
-
-```
-OPENAI_API_KEY=...
+```bash
+python run.py
 ```
 
-Provider, model and parameters are chosen in **Settings → AI** and saved in the database
-(`ai_settings`); the next evaluation uses them without a restart. Models are fetched live
-from the provider (`GET /api/ai/models`), nothing is hardcoded in the frontend. Pick a
-quality preset (Cheap / Balanced / Premium, each mapped to a configurable model) or
-override the model manually under Advanced, plus temperature and max tokens.
-`OPENAI_MODEL` only sets the default model of a fresh install.
+This builds the frontend when needed, serves everything on <http://127.0.0.1:8000> and starts a
+sync. The first one opens the browser to ask for Gmail permission. To look around without Gmail, use
+`python run.py --no-sync`.
 
-Providers live in `backend/ai/providers` behind the `AIProvider` contract
-(`OpenAIProvider`; `FutureAzureProvider` / `FutureAnthropicProvider` are placeholders).
-To add one (Azure, Anthropic, Gemini): implement `is_configured`, `list_models` and
-`complete_json`, set `available = True` and `default_presets`, and register it in
-`registry.py`. Agents depend only on `LLMClient`, so no agent or UI change is needed.
-Your CV text and the description are sent to the provider only when you press the button.
+### Development
 
-### Evaluation traces and feedback (Settings → Diagnostics)
+```bash
+python run.py --no-sync --no-browser          # API on :8000
+cd frontend && npm run dev                    # UI with hot reload, proxies /api
+python -m unittest discover -s backend/tests  # tests: no network, no API key
+```
 
-Every LLM call is stored in `evaluation_traces` (evaluation_id, timestamp, provider, model,
-system/user prompt, raw input, raw output, parsed output, tokens, duration, success, error).
-One evaluation = one *run* (`evaluation_id`, also saved with the evaluation) of 2–3 calls
-(job_analysis, candidate_profile, career_coach); CV extraction calls get their own run.
-Retention (`diagnostics_settings`) keeps the last N **runs** (default 200) and can clean up
-automatically after each evaluation; "Clean up now" and "Clear all" are also available.
-Endpoints: `GET /api/diagnostics/runs[/{id}]`, `GET/PUT /api/diagnostics/settings`,
-`GET /api/diagnostics/stats`, `POST /api/diagnostics/cleanup`, `DELETE /api/diagnostics/traces`.
+## Project layout
 
-The AI evaluation card asks "Was this evaluation helpful?" (👍/👎 + optional comment), stored in
-`evaluation_feedback` linked to `evaluation_id` (`PUT/GET /api/evaluations/{id}/feedback`) for
-future learning. Traces contain your CV/profile text; they stay in the local database.
+```
+backend/
+├── routes/         HTTP layer, no business logic
+├── services/       ranking, location, constraints, learning, sync
+├── agents/         the evaluation stages and the LLM client
+├── ai/             LLM providers and email extraction
+├── prompts/        prompts as versioned Markdown files
+├── repositories/   SQLite schema and data access
+├── models/         domain models
+├── tests/
+└── dependencies.py composition root
+frontend/src/       React single-page app
+docs/REFERENCE.md   detailed behaviour, API and scoring rules
+```
 
-## Testing helper
+## Privacy and security
 
-`python reset_for_feedback_testing.py` reopens all jobs as DISCOVERED without
-touching `processed_emails`, scores or feedback.
+- Data stays in a local SQLite file, except what is sent to OpenAI:
+  - **on every sync**, the first 10,000 characters of each new job email, plus its links;
+  - **when you upload a CV or request an evaluation**, the CV, profile and job description involved.
+- The server listens on `127.0.0.1` only and rejects unknown `Host` headers (DNS rebinding).
+- Gmail access uses the `gmail.modify` scope, needed to mark processed emails as read.
+- Links proposed by the model are accepted only if they appear in the email.
+- Credentials, the database and LLM traces are git-ignored. Traces contain CV text; their retention
+  is configurable in Settings → Diagnostics.
+
+## Known limitations
+
+- **Location rules assume a candidate living in Valencia, Spain**, and the career coach prompt assumes
+  a senior engineer aiming for Principal or Staff roles. Both belong in the candidate profile.
+- **There is no evaluation set for the prompts.** Tests cover the deterministic code and the
+  handling of model output, not the quality of the model's judgement.
+- **Email extraction bypasses the provider abstraction**: it uses a fixed OpenAI model and is not traced.
+- **The local API has no authentication or CSRF protection**, so it must not be exposed to a network.
+- Job descriptions are pasted by hand, because most job boards block automated access.
+
+## License
+
+[MIT](LICENSE)

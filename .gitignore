@@ -1,17 +1,25 @@
+# Secrets
+.env
+.env.*
+!.env.example
 credentials.json
 token.json
-.env
 
+# Python
+.venv/
 __pycache__/
 *.pyc
-data/*.csv
-data/*.migrated
-data/*.db
-data/*.db-*
-reports/*
-debug/
-!reports/.gitkeep
-data/job_opportunities.db.bak
 
+# Local data: job emails, CV text and AI traces are personal
+*.db
+*.db-*
+*.db.bak
+data/
+backend/data/
+debug/
+reports/*
+!reports/.gitkeep
+
+# Frontend
 frontend/node_modules/
 frontend/dist/
