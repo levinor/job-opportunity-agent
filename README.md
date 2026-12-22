@@ -135,6 +135,8 @@ docs/REFERENCE.md   detailed behaviour, API and scoring rules
 - **The local API has no authentication or CSRF protection**, so it must not be exposed to a network.
 - Job descriptions are pasted by hand, because most job boards block automated access.
 
+Planned work is in the [roadmap](docs/ROADMAP.md).
+
 ## License
 
 [MIT](LICENSE)
