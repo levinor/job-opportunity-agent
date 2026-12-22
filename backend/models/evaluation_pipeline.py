@@ -21,6 +21,7 @@ JOB_DIMENSIONS = (
     "business_influence",
     "mentoring_expectation",
     "delivery_focus",
+    "operational_load",
     "strategic_influence",
     "cross_team_influence",
     "remote_flexibility",
@@ -60,6 +61,12 @@ class StructuredJobProfile(BaseModel):
     scope: Scope = "unknown"
     scope_evidence: list[str] = Field(default_factory=list)
     signals: dict[str, ScoredSignal] = Field(default_factory=dict)
+    # Where the candidate must live / be allowed to work. Only explicit, quoted statements:
+    # {"restriction": "explicit"|"none_found", "type", "regions", "evidence", "inferred_signals", "visa_sponsorship"}
+    location_eligibility: dict = Field(default_factory=dict)
+    # Requirements that can discard the offer (on-call, work authorization...), each with a
+    # verified quote: [{"category", "requirement", "evidence", "region", "value"}].
+    hard_constraints: list[dict] = Field(default_factory=list)
     # What the description does not say but a decision would need.
     unknowns: list[str] = Field(default_factory=list)
 
@@ -116,9 +123,50 @@ class CoachInput(BaseModel):
     signals: EvaluationSignals = Field(default_factory=EvaluationSignals)
 
 
+class CareerPathAlignment(BaseModel):
+    """Does this offer move the candidate toward the career path they want?"""
+
+    strong_alignment: list[str] = Field(default_factory=list)
+    potential_misalignment: list[str] = Field(default_factory=list)
+    fit_with_path: str = ""  # how the offer fits the candidate's professional path
+    skills_developed: list[str] = Field(default_factory=list)
+    influence_vs_depth: str = ""  # widens organisational influence or deepens one domain?
+    breadth_vs_specialization: str = ""
+    leadership_vs_individual: str = ""
+    platform_vs_consulting: str = ""
+    outlook_3_5_years: str = ""  # does it bring the candidate closer to their goals in 3-5 years?
+    trajectory_assessment: str = ""  # where it pushes the career, door it opens, door it closes
+
+
+class ApplyDecision(BaseModel):
+    """Decision support: reasons on both sides and what is still unknown (never a bare yes/no)."""
+
+    reasons_to_apply: list[str] = Field(default_factory=list)
+    reasons_not_to_apply: list[str] = Field(default_factory=list)
+    unknowns: list[str] = Field(default_factory=list)
+
+
+class LeverageAssessment(BaseModel):
+    """Where the candidate adds most value in the role: implementation or organisational influence."""
+
+    # "A" implementation, "B" balanced, "C" transversal / organisational influence.
+    category: str = ""
+    category_label: str = ""
+    reasoning: str = ""
+    evidence_for_influence: list[str] = Field(default_factory=list)
+    evidence_for_implementation: list[str] = Field(default_factory=list)
+    operational_load_note: str = ""  # share of debugging / ops / support and whether it wastes experience
+    dominant_effect: str = ""  # "organizational_influence" | "individual_implementation" | "mixed"
+    career_direction: str = ""  # path advanced: Principal Architect, Staff, Strategy... or depth in stack/product/domain/infra
+    deepens: str = ""  # "stack" | "product" | "domain" | "infrastructure" | "none"
+
+
 class CoachReasoning(BaseModel):
     """Stage 3 reasoning, written *before* the scores so the numbers follow from it."""
 
+    leverage_assessment: LeverageAssessment = Field(default_factory=LeverageAssessment)
+    career_path_alignment: CareerPathAlignment = Field(default_factory=CareerPathAlignment)
+    would_i_apply: ApplyDecision = Field(default_factory=ApplyDecision)
     trajectory: str = ""  # step forward / sideways / backwards, and why
     trade_offs: list[str] = Field(default_factory=list)
     hands_on_assessment: str = ""  # vehicle for influence, or pure implementation?

@@ -4,7 +4,7 @@ import { Badge, Card, ErrorBox, Loading, PageHeader } from "../components/ui";
 
 interface SettingsData {
   database: string;
-  score_weights: { original: number; preference: number };
+  score_weights: { professional: number; location: number; career: number; preference: number };
   ai_provider: string;
   ai_model: string;
   sync: { state: string; message: string };
@@ -40,7 +40,7 @@ export function SettingsGeneral() {
     <div className="grid-2">
       <Card title="Scoring">
         <p>
-          final score = {Math.round(data.score_weights.original * 100)}% keyword score + {Math.round(data.score_weights.preference * 100)}% preference score
+          final score = {Math.round(data.score_weights.professional * 100)}% professional fit + {Math.round(data.score_weights.location * 100)}% location feasibility + {Math.round(data.score_weights.career * 100)}% career projection + {Math.round(data.score_weights.preference * 100)}% learned preferences
         </p>
         <p className="muted small">The preference score is learned from your 👍 / 👎 decisions.</p>
       </Card>

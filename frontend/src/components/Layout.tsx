@@ -1,6 +1,8 @@
 import { FormEvent, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useStats } from "../stats";
+import { useSync } from "../syncStatus";
+import { SyncBanner } from "./SyncBanner";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: "◧", end: true },
@@ -16,6 +18,8 @@ const NAV = [
 // Only the <Outlet /> area changes when navigating.
 export function Layout() {
   const { stats } = useStats();
+  const { status, syncNow, repairLinks } = useSync();
+  const syncing = status?.state === "running";
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
 
@@ -62,8 +66,27 @@ export function Layout() {
               <strong>{stats?.active_applications ?? "-"}</strong> active
             </span>
           </div>
+          <button
+            type="button"
+            className="button sync-button"
+            onClick={syncNow}
+            disabled={syncing}
+            title="Check Gmail for new job emails"
+          >
+            {syncing ? "Syncing..." : "↻ Sync now"}
+          </button>
+          <button
+            type="button"
+            className="button"
+            onClick={repairLinks}
+            disabled={syncing}
+            title="Search Gmail for missing job URLs"
+          >
+            Repair links
+          </button>
         </header>
         <main className="content">
+          <SyncBanner />
           <Outlet />
         </main>
       </div>

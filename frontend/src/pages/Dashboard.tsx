@@ -1,22 +1,56 @@
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api";
 import { JobDrawer } from "../components/JobDrawer";
 import { JobTable } from "../components/JobTable";
-import { Badge, Card, ErrorBox, Loading, PageHeader, Stat } from "../components/ui";
+import { Card, ErrorBox, Loading, PageHeader, Stat } from "../components/ui";
 import { usePatchableJobs } from "../hooks";
+import { DEFAULT_SORT, nextSort, Sort, sortJobs } from "../sorting";
 import { useStats } from "../stats";
+import { useSync } from "../syncStatus";
 import { RankedJob, Stage, STAGE_LABELS, STAGES } from "../types";
 
 interface DashboardData {
   top_jobs: RankedJob[];
   stage_counts: Partial<Record<Stage, number>>;
-  sync: { state?: string; message?: string; [key: string]: unknown };
 }
 
 export function Dashboard() {
-  const { data, error } = useApi<DashboardData>("/api/dashboard");
+  const { version } = useSync();
+  const { data, error, reload } = useApi<DashboardData>("/api/dashboard", version);
   const { stats } = useStats();
-  const { jobs, patch, selected, select } = usePatchableJobs(data?.top_jobs);
+  const { jobs, patch: patchJob, selected, select } = usePatchableJobs(data?.top_jobs);
+  // Feedback retrains the scoring and a stage change can discard a job: refetch the grid.
+  // While the drawer is open the refetch is deferred until it closes.
+  const [stale, setStale] = useState(false);
+  const patch = (jobId: string, change: Partial<RankedJob>) => {
+    patchJob(jobId, change);
+    if (!("feedback" in change || "stage" in change)) return;
+    if (selected) setStale(true);
+    else reload();
+  };
+  const closeDrawer = () => {
+    select(null);
+    if (stale) {
+      setStale(false);
+      reload();
+    }
+  };
+  const [sort, setSort] = useState<Sort>(DEFAULT_SORT);
+  const [query, setQuery] = useState("");
+  const [workMode, setWorkMode] = useState("");
+
+  // Client-side: the dashboard only holds the best unrated jobs.
+  const visible = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    const matching = jobs.filter(
+      (job) =>
+        job.stage !== "DISCARDED" &&
+        (!workMode || job.work_mode === workMode) &&
+        (!text || `${job.title} ${job.company ?? ""} ${job.location ?? ""}`.toLowerCase().includes(text)),
+    );
+    return sortJobs(matching, sort);
+  }, [jobs, query, workMode, sort]);
 
   if (error) return <ErrorBox message={error} />;
   if (!data) return <Loading />;
@@ -48,7 +82,17 @@ export function Dashboard() {
           </Link>
         }
       >
-        <JobTable jobs={jobs} onSelect={select} onPatch={patch} />
+        <div className="filters">
+          <input className="input" placeholder="Filter by title, company or location" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <select className="select" value={workMode} onChange={(event) => setWorkMode(event.target.value)}>
+            <option value="">Any work mode</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="onsite">On-site</option>
+            <option value="unknown_work_mode">Unknown</option>
+          </select>
+        </div>
+        <JobTable jobs={visible} onSelect={select} onPatch={patch} sort={sort} onSort={(key) => setSort((current) => nextSort(current, key))} />
       </Card>
 
       <Card title="Pipeline" actions={<Link to="/pipeline" className="muted small">Open board →</Link>}>
@@ -61,12 +105,7 @@ export function Dashboard() {
           ))}
         </div>
       </Card>
-
-      <Card title="Gmail sync">
-        <Badge tone="neutral">{String(data.sync.state ?? "idle")}</Badge>{" "}
-        <span className="muted">{String(data.sync.message ?? "")}</span>
-      </Card>
-      {selected && <JobDrawer job={selected} onClose={() => select(null)} onPatch={patch} />}
+      {selected && <JobDrawer job={selected} onClose={closeDrawer} onPatch={patch} />}
     </>
   );
 }

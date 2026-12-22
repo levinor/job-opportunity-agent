@@ -100,7 +100,7 @@ class OpenAIJobAnalyzer(JobAnalyzer):
         self._debug_write(job, "response", response.output_text)
         return self._to_analysis(job, json.loads(response.output_text))
 
-    # TEMPORARY debug: dumps what is sent to / received from the model.
+    # Dumps what is sent to / received from the model (only with JOB_AGENT_DEBUG=1).
     @staticmethod
     def _debug_write(job: JobOpportunity, kind: str, text: str) -> None:
         debug_trace.write(job.job_id, kind, text)

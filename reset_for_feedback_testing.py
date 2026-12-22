@@ -1,4 +1,4 @@
-"""TEMPORARY testing utility: reopen jobs so /review lists them for feedback.
+"""Development utility: reopen jobs so /review lists them for feedback.
 
 Only changes jobs.status (REVIEWED_OUT / ANALYZED / REJECTED / APPLIED ->
 DISCOVERED). Scores, feedback, analyses and processed_emails are untouched,

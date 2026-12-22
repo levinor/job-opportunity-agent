@@ -1,3 +1,7 @@
+export function workModeLabel(mode: string): string {
+  return mode === "unknown_work_mode" ? "work mode unknown" : mode;
+}
+
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds == null) return "-";
   if (seconds < 60) return "<1m";

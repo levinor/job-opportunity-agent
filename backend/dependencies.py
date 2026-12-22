@@ -34,7 +34,7 @@ def get_profile_repository() -> ProfileRepository:
 
 
 def get_learning_service() -> PreferenceLearningService:
-    return PreferenceLearningService(JobRepository(), FeedbackRepository())
+    return PreferenceLearningService(JobRepository(), FeedbackRepository(), EvaluationRepository())
 
 
 def get_selection_service() -> JobSelectionService:
@@ -49,6 +49,10 @@ def get_ranking_service() -> JobRankingService:
         ProfileRepository(),
         EvaluationRepository(),
     )
+
+
+def get_pipeline_repository() -> PipelineRepository:
+    return PipelineRepository()
 
 
 def get_pipeline_service() -> PipelineService:

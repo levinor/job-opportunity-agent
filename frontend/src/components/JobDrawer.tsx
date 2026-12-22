@@ -4,6 +4,7 @@ import { useApi } from "../api";
 import { formatDate, formatDuration } from "../format";
 import { RankedJob, StageChange, STAGE_LABELS } from "../types";
 import { FeedbackButtons } from "./FeedbackButtons";
+import { CareerProjectionSection, LocationAlert, LocationAssessmentSection, ScoreBreakdown } from "./LocationAssessment";
 import { StageSelect } from "./StageSelect";
 import { Badge, ScoreBadge } from "./ui";
 
@@ -58,9 +59,11 @@ export function JobDrawer({ job, onClose, onPatch }: Props) {
         <div className="drawer-scores">
           <ScoreBadge score={job.score} />
           <span className="muted small">
-            {job.ai_evaluated ? "AI evaluation · " : ""}keyword {job.original_score ?? "-"} · preference {job.preference_score ?? "-"} · profile match {job.match_percentage}%
+            {job.ai_evaluated ? `AI fit ${job.ai_score ?? "-"}` : `keyword ${job.original_score ?? "-"}`} · preference {job.preference_score ?? "-"} · profile match {job.match_percentage}%
           </span>
         </div>
+        <ScoreBreakdown job={job} />
+        <LocationAlert job={job} />
         <p>
           <Badge tone="info">{job.recommendation}</Badge>
         </p>
@@ -77,6 +80,8 @@ export function JobDrawer({ job, onClose, onPatch }: Props) {
           </p>
         )}
 
+        <LocationAssessmentSection assessment={job.location_assessment} score={job.score} />
+        <CareerProjectionSection projection={job.career_projection} />
         <Bullets title="Strengths" items={job.strengths} tone="good" />
         <Bullets title="Concerns" items={job.concerns} tone="warn" />
         <Bullets title="Red flags" items={job.red_flags} tone="bad" />
@@ -87,7 +92,9 @@ export function JobDrawer({ job, onClose, onPatch }: Props) {
             jobId={job.job_id}
             feedback={job.feedback}
             reasons={job.feedback_reasons}
-            onChange={(feedback, reasons) => onPatch(job.job_id, { feedback, feedback_reasons: reasons })}
+            onChange={(feedback, reasons, stage) =>
+              onPatch(job.job_id, { feedback, feedback_reasons: reasons, ...(stage && { stage, stage_seconds: 0 }) })
+            }
           />
         </section>
 

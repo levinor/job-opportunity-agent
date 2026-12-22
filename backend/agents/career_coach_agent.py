@@ -10,8 +10,22 @@ adding personalisation never changes this class's contract.
 from agents.candidate_rendering import render_signals
 from agents.common import StageOutputError, clamp_int, parse_json_object, parse_traced, string_list
 from agents.llm_client import LLMClient
-from models.evaluation_pipeline import FIT_DIMENSIONS, CoachInput, CoachOutput, CoachReasoning
+from models.evaluation_pipeline import (
+    FIT_DIMENSIONS,
+    ApplyDecision,
+    CareerPathAlignment,
+    CoachInput,
+    CoachOutput,
+    CoachReasoning,
+    LeverageAssessment,
+)
 from prompts.loader import load_prompt
+
+LEVERAGE_CATEGORIES = {
+    "A": "Mainly technical implementation",
+    "B": "Balanced mix of implementation and influence",
+    "C": "Transversal and organisational technical influence",
+}
 
 CLASSIFICATIONS = (
     "Strong Promotion",
@@ -49,6 +63,27 @@ class CareerCoachAgent:
         )
 
     @staticmethod
+    def _leverage(raw: object) -> LeverageAssessment:
+        data = raw if isinstance(raw, dict) else {}
+
+        def text(key: str) -> str:
+            return str(data.get(key) or "").strip()
+
+        category = text("category").upper()[:1]
+        category = category if category in LEVERAGE_CATEGORIES else ""
+        return LeverageAssessment(
+            category=category,
+            category_label=LEVERAGE_CATEGORIES.get(category, ""),
+            reasoning=text("reasoning"),
+            evidence_for_influence=string_list(data.get("evidence_for_influence")),
+            evidence_for_implementation=string_list(data.get("evidence_for_implementation")),
+            operational_load_note=text("operational_load_note"),
+            dominant_effect=text("dominant_effect"),
+            career_direction=text("career_direction"),
+            deepens=text("deepens"),
+        )
+
+    @staticmethod
     def parse(raw: str) -> CoachOutput:
         payload = parse_json_object(raw, "Career coach")
         score = clamp_int(payload.get("match_score"), 0, 100)
@@ -63,7 +98,33 @@ class CareerCoachAgent:
 
         raw_reasoning = payload.get("reasoning") if isinstance(payload.get("reasoning"), dict) else {}
         notes = raw_reasoning.get("dimension_notes")
+        path = raw_reasoning.get("career_path_alignment")
+        path = path if isinstance(path, dict) else {}
+        apply = raw_reasoning.get("would_i_apply")
+        apply = apply if isinstance(apply, dict) else {}
+
+        def text(source: dict, key: str) -> str:
+            return str(source.get(key) or "").strip()
+
         reasoning = CoachReasoning(
+            leverage_assessment=CareerCoachAgent._leverage(raw_reasoning.get("leverage_assessment")),
+            career_path_alignment=CareerPathAlignment(
+                strong_alignment=string_list(path.get("strong_alignment")),
+                potential_misalignment=string_list(path.get("potential_misalignment")),
+                fit_with_path=text(path, "fit_with_path"),
+                skills_developed=string_list(path.get("skills_developed")),
+                influence_vs_depth=text(path, "influence_vs_depth"),
+                breadth_vs_specialization=text(path, "breadth_vs_specialization"),
+                leadership_vs_individual=text(path, "leadership_vs_individual"),
+                platform_vs_consulting=text(path, "platform_vs_consulting"),
+                outlook_3_5_years=text(path, "outlook_3_5_years"),
+                trajectory_assessment=text(path, "trajectory_assessment"),
+            ),
+            would_i_apply=ApplyDecision(
+                reasons_to_apply=string_list(apply.get("reasons_to_apply")),
+                reasons_not_to_apply=string_list(apply.get("reasons_not_to_apply")),
+                unknowns=string_list(apply.get("unknowns")),
+            ),
             trajectory=str(raw_reasoning.get("trajectory", "")).strip(),
             trade_offs=string_list(raw_reasoning.get("trade_offs")),
             hands_on_assessment=str(raw_reasoning.get("hands_on_assessment", "")).strip(),

@@ -26,6 +26,14 @@ class SyncStatus:
         with self._lock:
             self._state = SyncState(state="running", message="Reading Gmail...")
 
+    def try_start(self) -> bool:
+        """Atomically claims the sync; False when one is already running."""
+        with self._lock:
+            if self._state.state == "running":
+                return False
+            self._state = SyncState(state="running", message="Reading Gmail...")
+            return True
+
     def step(self, done: int, total: int, new_jobs: int) -> None:
         with self._lock:
             self._state.done = done

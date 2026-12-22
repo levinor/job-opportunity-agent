@@ -7,7 +7,7 @@ import { Badge } from "./ui";
 // backend/models/evaluation_pipeline.py). Dimensions themselves come from the API.
 const DIMENSION_SIGNALS: Record<string, string[]> = {
   career_progression: ["strategic_influence", "technical_leadership", "business_influence"],
-  architecture_fit: ["architecture_ownership", "hands_on_level"],
+  architecture_fit: ["architecture_ownership", "hands_on_level", "operational_load"],
   technical_leadership_fit: ["technical_leadership", "mentoring_expectation", "people_management"],
   organizational_influence_fit: ["cross_team_influence", "strategic_influence"],
   business_impact_fit: ["business_influence", "strategic_influence"],

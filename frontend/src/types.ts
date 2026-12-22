@@ -9,6 +9,7 @@ export type Stage =
   | "FINAL_INTERVIEW"
   | "OFFER"
   | "REJECTED"
+  | "DISCARDED"
   | "ACCEPTED";
 
 export const STAGES: Stage[] = [
@@ -20,6 +21,7 @@ export const STAGES: Stage[] = [
   "FINAL_INTERVIEW",
   "OFFER",
   "REJECTED",
+  "DISCARDED",
   "ACCEPTED",
 ];
 
@@ -32,6 +34,7 @@ export const STAGE_LABELS: Record<Stage, string> = {
   FINAL_INTERVIEW: "Final interview",
   OFFER: "Offer",
   REJECTED: "Rejected",
+  DISCARDED: "Discarded",
   ACCEPTED: "Accepted",
 };
 
@@ -42,7 +45,7 @@ export interface RankedJob {
   location: string | null;
   url: string | null;
   source: string;
-  work_mode: "remote" | "hybrid" | "onsite";
+  work_mode: "remote" | "hybrid" | "onsite" | "unknown_work_mode";
   country: string;
   original_score: number | null;
   preference_score: number | null;
@@ -59,6 +62,51 @@ export interface RankedJob {
   stage: Stage;
   stage_seconds: number;
   first_seen: string | null;
+  location_assessment: LocationAssessment | null;
+  career_projection: CareerProjection | null;
+  score_breakdown: ScoreComponent[];
+  constraint_risk: number;
+  hard_constraints: HardConstraint[];
+}
+
+export interface HardConstraint {
+  category: string;
+  label: string;
+  requirement: string;
+  evidence: string;
+  region: string;
+  value: number | null;
+  severity: "blocking" | "serious" | "verify";
+  penalty: number;
+  warning: string;
+}
+
+export interface ScoreComponent {
+  key: "professional" | "location" | "career" | "preference";
+  label: string;
+  score: number;
+  weight: number;
+}
+
+export interface CareerProjection {
+  score: number;
+  label: string;
+  source: "title" | "ai";
+}
+
+export interface LocationAssessment {
+  score: number;
+  verdict: "good" | "warn" | "bad" | "unknown";
+  label: string;
+  work_mode: "remote" | "hybrid" | "onsite" | "unknown_work_mode";
+  evidence: string[];
+  inferred_signals: string[];
+  uncertainty: string | null;
+  confidence: "high" | "medium" | "low";
+  restriction: string | null;
+  neutral: boolean;
+  impact: number;
+  score_without_location: number | null;
 }
 
 export interface Stats {
@@ -266,7 +314,41 @@ export interface JobAnalysis {
   unknowns: string[];
 }
 
+export interface CareerPathAlignment {
+  strong_alignment: string[];
+  potential_misalignment: string[];
+  fit_with_path: string;
+  skills_developed: string[];
+  influence_vs_depth: string;
+  breadth_vs_specialization: string;
+  leadership_vs_individual: string;
+  platform_vs_consulting: string;
+  outlook_3_5_years: string;
+  trajectory_assessment: string;
+}
+
+export interface ApplyDecision {
+  reasons_to_apply: string[];
+  reasons_not_to_apply: string[];
+  unknowns: string[];
+}
+
+export interface LeverageAssessment {
+  category: "A" | "B" | "C" | "";
+  category_label: string;
+  reasoning: string;
+  evidence_for_influence: string[];
+  evidence_for_implementation: string[];
+  operational_load_note: string;
+  dominant_effect: string;
+  career_direction: string;
+  deepens: string;
+}
+
 export interface EvaluationReasoning {
+  leverage_assessment?: LeverageAssessment;
+  career_path_alignment?: CareerPathAlignment;
+  would_i_apply?: ApplyDecision;
   trajectory: string;
   trade_offs: string[];
   hands_on_assessment: string;

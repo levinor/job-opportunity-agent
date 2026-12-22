@@ -25,6 +25,7 @@ from agents.job_analysis_agent import JobAnalysisAgent
 from agents.llm_client import LLMClient
 from models.candidate_context import CandidateContext
 from models.evaluation_pipeline import CoachInput, EvaluationSignals, StructuredCandidateProfile
+from services.hard_constraints import assess_constraints, verdict_note
 
 MIN_DESCRIPTION_CHARS = 200
 PIPELINE_VERSION = 2
@@ -121,6 +122,8 @@ class JobEvaluatorAgent:
             "disliked_examples": len(signals.disliked_examples),
             "comparables": len(signals.comparables),
         }
+        constraints = assess_constraints(job.hard_constraints)
+        verdict = "\n\n".join(part for part in (result.verdict, verdict_note(constraints)) if part)
         return JobEvaluation(
             match_score=result.match_score,
             recommendation=result.recommendation,
@@ -128,7 +131,7 @@ class JobEvaluatorAgent:
             concerns=result.concerns,
             red_flags=result.red_flags,
             key_questions=result.key_questions,
-            verdict=result.verdict,
+            verdict=verdict,
             summary=result.summary,
             dimension_scores=result.dimension_scores,
             job_analysis=job.model_dump(),

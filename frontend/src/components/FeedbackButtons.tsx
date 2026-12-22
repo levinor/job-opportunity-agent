@@ -1,12 +1,19 @@
 import { useState } from "react";
 import { api } from "../api";
-import { Feedback, REASONS } from "../types";
+import { Feedback, REASONS, Stage } from "../types";
+
+interface FeedbackResult {
+  feedback: Feedback | null;
+  reasons: string[];
+  stage: Stage | null;
+}
 
 interface Props {
   jobId: string;
   feedback: Feedback | null;
   reasons: string[];
-  onChange: (feedback: Feedback | null, reasons: string[]) => void;
+  // stage is set when the decision also moved the job in the pipeline (👎 discards it).
+  onChange: (feedback: Feedback | null, reasons: string[], stage?: Stage) => void;
   showReasons?: boolean;
 }
 
@@ -18,11 +25,11 @@ export function FeedbackButtons({ jobId, feedback, reasons, onChange, showReason
   async function save(next: Feedback | null, nextReasons: string[]) {
     setBusy(true);
     try {
-      await api(`/api/feedback/${encodeURIComponent(jobId)}`, {
+      const result = await api<FeedbackResult>(`/api/feedback/${encodeURIComponent(jobId)}`, {
         method: "POST",
         body: JSON.stringify({ feedback: next, reasons: nextReasons }),
       });
-      onChange(next, nextReasons);
+      onChange(next, nextReasons, result.stage ?? undefined);
     } catch {
       window.alert("Could not save the feedback. Try again.");
     } finally {

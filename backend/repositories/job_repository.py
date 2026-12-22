@@ -40,6 +40,25 @@ class JobRepository:
             ).fetchall()
         return [self._job_from_row(row) for row in rows]
 
+    def get_jobs_missing_url(self) -> list[JobOpportunity]:
+        with database.reader(self.db_path) as connection:
+            rows = connection.execute(
+                f"SELECT {_COLUMNS} FROM jobs "
+                "WHERE url IS NULL OR TRIM(url) = '' ORDER BY rowid"
+            ).fetchall()
+        return [self._job_from_row(row) for row in rows]
+
+    def update_url_if_missing(self, job_id: str, url: str) -> bool:
+        if not url.strip():
+            return False
+        with database.transaction(self.db_path) as connection:
+            cursor = connection.execute(
+                "UPDATE jobs SET url = ? WHERE job_id = ? "
+                "AND (url IS NULL OR TRIM(url) = '')",
+                (url.strip(), str(job_id)),
+            )
+        return cursor.rowcount == 1
+
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Hold the write lock across a read-decide-write sequence."""
@@ -184,15 +203,16 @@ class JobRepository:
             cls._trace_save(connection, job_id)
             return job
 
-        # Existing job: only last_seen and score change (plus email_content
-        # when it was still empty); status and any previous analysis are preserved.
+        # Preserve user-managed fields while filling previously missing data.
         connection.execute(
             "UPDATE jobs SET last_seen = ?, score = ?, "
+            "url = CASE WHEN url IS NULL OR TRIM(url) = '' THEN ? ELSE url END, "
             "email_content = COALESCE(NULLIF(email_content, ''), ?), "
             "content_type = COALESCE(content_type, ?) WHERE job_id = ?",
             (
                 now.isoformat(),
                 job.score,
+                job.url,
                 job.email_content,
                 job.content_type.value if job.content_type else None,
                 stored_id,

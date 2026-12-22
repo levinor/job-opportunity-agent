@@ -16,7 +16,7 @@ from routes import ai, analysis, diagnostics, evaluation, feedback, jobs, overvi
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
-# Azure OpenAI credentials live in the git-ignored .env at the project root.
+# The OpenAI API key lives in the git-ignored .env at the project root.
 load_dotenv(FRONTEND_DIST.parent.parent / ".env")
 
 app = FastAPI(title="AI Career Assistant", docs_url=None, redoc_url=None)

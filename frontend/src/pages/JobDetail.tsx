@@ -7,10 +7,11 @@ import { Collapsible } from "../components/Collapsible";
 import { EvaluationDebug } from "../components/EvaluationDebug";
 import { EvaluationFeedback } from "../components/EvaluationFeedback";
 import { recommendationTone } from "../components/JobTable";
+import { CareerProjectionSection, HardConstraints, LocationAlert, LocationAssessmentSection, ScoreBreakdown } from "../components/LocationAssessment";
 import { Badge, Card, ErrorBox, Loading, PageHeader, ScoreBadge } from "../components/ui";
-import { formatDate, formatDuration } from "../format";
+import { formatDate, formatDuration, workModeLabel } from "../format";
 import { useStats } from "../stats";
-import { CandidateProfile, Completeness, RankedJob, StoredEvaluation } from "../types";
+import { CandidateProfile, Completeness, EvaluationReasoning, RankedJob, StoredEvaluation } from "../types";
 
 function Findings({ title, items, tone }: { title: string; items: string[]; tone: "good" | "warn" | "bad" | "info" }) {
   if (items.length === 0) return null;
@@ -24,6 +25,63 @@ function Findings({ title, items, tone }: { title: string; items: string[]; tone
           <li key={item}>{item}</li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+function LeverageSection({ reasoning }: { reasoning: Partial<EvaluationReasoning> }) {
+  const leverage = reasoning.leverage_assessment;
+  if (!leverage || !leverage.category) return null;
+  const tone = leverage.category === "C" ? "good" : leverage.category === "B" ? "info" : "warn";
+  return (
+    <section className="verdict">
+      <h3>Leverage Assessment</h3>
+      <p>
+        <Badge tone={tone}>{leverage.category} · {leverage.category_label}</Badge>
+      </p>
+      {leverage.reasoning && <p className="verdict-text">{leverage.reasoning}</p>}
+      <Findings title="Evidence of influence" items={leverage.evidence_for_influence ?? []} tone="good" />
+      <Findings title="Evidence of implementation" items={leverage.evidence_for_implementation ?? []} tone="warn" />
+      {leverage.operational_load_note && <p><strong>Operational load.</strong> {leverage.operational_load_note}</p>}
+      {leverage.career_direction && <p><strong>Career direction.</strong> {leverage.career_direction}</p>}
+    </section>
+  );
+}
+
+function CareerPath({ reasoning }: { reasoning: Partial<EvaluationReasoning> }) {
+  const path = reasoning.career_path_alignment;
+  if (!path) return null;
+  const lines: [string, string | undefined][] = [
+    ["Fit with the path", path.fit_with_path],
+    ["Influence vs depth", path.influence_vs_depth],
+    ["Breadth vs specialization", path.breadth_vs_specialization],
+    ["Leadership vs individual work", path.leadership_vs_individual],
+    ["Platform vs consulting", path.platform_vs_consulting],
+    ["In 3-5 years", path.outlook_3_5_years],
+  ];
+  return (
+    <section className="verdict">
+      <h3>Career Path Alignment</h3>
+      <Findings title="Strong Alignment" items={path.strong_alignment ?? []} tone="good" />
+      <Findings title="Potential Misalignment" items={path.potential_misalignment ?? []} tone="warn" />
+      <Findings title="Skills developed" items={path.skills_developed ?? []} tone="info" />
+      {lines.map(([label, value]) => value && <p key={label}><strong>{label}.</strong> {value}</p>)}
+      {path.trajectory_assessment && (
+        <p className="verdict-text"><strong>Career Trajectory Assessment.</strong> {path.trajectory_assessment}</p>
+      )}
+    </section>
+  );
+}
+
+function WouldIApply({ reasoning }: { reasoning: Partial<EvaluationReasoning> }) {
+  const decision = reasoning.would_i_apply;
+  if (!decision) return null;
+  return (
+    <section className="verdict">
+      <h3>Would I Apply?</h3>
+      <Findings title="Reasons to Apply" items={decision.reasons_to_apply ?? []} tone="good" />
+      <Findings title="Reasons Not to Apply" items={decision.reasons_not_to_apply ?? []} tone="bad" />
+      <Findings title="Unknowns" items={decision.unknowns ?? []} tone="info" />
     </section>
   );
 }
@@ -97,7 +155,7 @@ export function JobDetail() {
     <>
       <PageHeader
         title={job.title}
-        subtitle={`${job.company ?? "Unknown company"} · ${job.location ?? "No location"} · ${job.work_mode}`}
+        subtitle={`${job.company ?? "Unknown company"} · ${job.location ?? "No location"} · ${workModeLabel(job.work_mode)}`}
         actions={
           <div className="actions">
             <Link className="button ghost" to="/rankings">
@@ -171,23 +229,29 @@ export function JobDetail() {
           {evaluation && (
             <Card title="AI evaluation">
               <div className="drawer-scores">
-                <ScoreBadge score={evaluation.match_score} />
+                <ScoreBadge score={job.score} label="Final score" />
                 <Badge tone={recommendationTone(evaluation.recommendation)}>{evaluation.recommendation}</Badge>
                 <span className="muted small">
-                  {evaluation.model || "model"} · {formatDate(evaluation.evaluated_at)}
+                  AI fit {evaluation.match_score} · {evaluation.model || "model"} · {formatDate(evaluation.evaluated_at)}
                 </span>
               </div>
+              <LocationAlert job={job} />
+              <HardConstraints job={job} />
+              <ScoreBreakdown job={job} />
               <p>{evaluation.summary}</p>
               <Findings title="Strengths" items={evaluation.strengths} tone="good" />
               <Findings title="Concerns" items={evaluation.concerns} tone="warn" />
               <Findings title="Red flags" items={evaluation.red_flags} tone="bad" />
               <Findings title="Key questions to ask" items={evaluation.key_questions} tone="info" />
+              <LeverageSection reasoning={evaluation.evaluation_reasoning as Partial<EvaluationReasoning>} />
+              <CareerPath reasoning={evaluation.evaluation_reasoning as Partial<EvaluationReasoning>} />
               {evaluation.verdict && (
                 <section className="verdict">
                   <h3>Career coach verdict</h3>
-                  <p>{evaluation.verdict}</p>
+                  <p className="verdict-text">{evaluation.verdict}</p>
                 </section>
               )}
+              <WouldIApply reasoning={evaluation.evaluation_reasoning as Partial<EvaluationReasoning>} />
               <EvaluationFeedback evaluationId={evaluation.evaluation_id} />
               <Collapsible title="Evaluation Debug">
                 <EvaluationDebug evaluation={evaluation} />
@@ -203,10 +267,11 @@ export function JobDetail() {
               <Badge tone={recommendationTone(job.recommendation)}>{job.recommendation}</Badge>
             </div>
             <p className="muted small">
-              {job.ai_evaluated ? "Score from the AI evaluation. " : "Heuristic score. "}
-              Keyword {job.original_score ?? "-"} · preference {job.preference_score ?? "-"} · profile match{" "}
-              {job.match_percentage}%
+              {job.ai_evaluated ? "Based on the AI evaluation" : "Heuristic score"} · profile match {job.match_percentage}%
             </p>
+            <ScoreBreakdown job={job} />
+            <LocationAssessmentSection assessment={job.location_assessment} score={job.score} />
+            <CareerProjectionSection projection={job.career_projection} />
             {!job.ai_evaluated && (
               <>
                 <Findings title="Strengths" items={job.strengths} tone="good" />
@@ -220,7 +285,9 @@ export function JobDetail() {
               jobId={job.job_id}
               feedback={job.feedback}
               reasons={job.feedback_reasons}
-              onChange={(feedback, reasons) => patch({ feedback, feedback_reasons: reasons })}
+              onChange={(feedback, reasons, stage) =>
+                patch({ feedback, feedback_reasons: reasons, ...(stage && { stage, stage_seconds: 0 }) })
+              }
             />
           </Card>
           <Card title="Pipeline">

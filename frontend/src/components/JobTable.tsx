@@ -1,14 +1,28 @@
 import { Badge, EmptyState, ScoreBadge } from "./ui";
 import { FeedbackButtons } from "./FeedbackButtons";
 import { StageSelect } from "./StageSelect";
-import { formatDuration } from "../format";
+import { formatDuration, workModeLabel } from "../format";
+import { Sort, SortKey } from "../sorting";
 import { RankedJob } from "../types";
 
 interface Props {
   jobs: RankedJob[];
   onSelect: (job: RankedJob) => void;
   onPatch: (jobId: string, patch: Partial<RankedJob>) => void;
+  // When given, the column headers become sort buttons.
+  sort?: Sort;
+  onSort?: (key: SortKey) => void;
 }
+
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: "score", label: "Score" },
+  { key: "match", label: "Match" },
+  { key: "job", label: "Job" },
+  { key: "location", label: "Location" },
+  { key: "recommendation", label: "Recommendation" },
+  { key: "stage", label: "Stage" },
+  { key: "feedback", label: "Feedback" },
+];
 
 export function recommendationTone(text: string): "good" | "info" | "warn" | "bad" | "neutral" {
   // Heuristic recommendations and AI career classifications share this badge.
@@ -19,32 +33,40 @@ export function recommendationTone(text: string): "good" | "info" | "warn" | "ba
   return "neutral";
 }
 
-export function JobTable({ jobs, onSelect, onPatch }: Props) {
+export function JobTable({ jobs, onSelect, onPatch, sort, onSort }: Props) {
   if (jobs.length === 0) return <EmptyState>No jobs match the current filters.</EmptyState>;
   return (
     <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
-            <th>Score</th>
-            <th>Match</th>
-            <th>Job</th>
-            <th>Location</th>
-            <th>Recommendation</th>
-            <th>Stage</th>
-            <th>Feedback</th>
+            {COLUMNS.map((column) => (
+              <th key={column.key} aria-sort={sort?.key === column.key ? (sort.order === "asc" ? "ascending" : "descending") : undefined}>
+                {onSort ? (
+                  <button type="button" className="th-sort" onClick={() => onSort(column.key)}>
+                    {column.label}
+                    <span className="th-arrow">{sort?.key === column.key ? (sort.order === "asc" ? "▲" : "▼") : ""}</span>
+                  </button>
+                ) : (
+                  column.label
+                )}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
           {jobs.map((job) => (
-            <tr key={job.job_id} className={`row feedback-${job.feedback ?? "none"}`} onClick={() => onSelect(job)}>
+            <tr key={job.job_id} className={`job-row feedback-${job.feedback ?? "none"}`} onClick={() => onSelect(job)}>
               <td>
                 <ScoreBadge
                   score={job.score}
                   label={
-                    job.ai_evaluated
-                      ? "AI evaluation"
-                      : `Keyword ${job.original_score ?? "-"} · Preference ${job.preference_score ?? "-"}`
+                    `${job.ai_evaluated ? "AI evaluation" : `Keyword ${job.original_score ?? "-"}`} · Preference ${job.preference_score ?? "-"}` +
+                    (job.location_assessment
+                      ? job.location_assessment.neutral
+                        ? " · Location not counted"
+                        : ` · Location ${job.location_assessment.score} (${job.location_assessment.impact >= 0 ? "+" : ""}${job.location_assessment.impact})`
+                      : "")
                   }
                 />
                 {job.ai_evaluated && <Badge tone="info">AI</Badge>}              </td>
@@ -67,7 +89,7 @@ export function JobTable({ jobs, onSelect, onPatch }: Props) {
               <td>
                 <div>{job.location ?? "-"}</div>
                 <div className="muted small">
-                  {job.work_mode} · {job.country}
+                  {workModeLabel(job.work_mode)} · {job.country}
                 </div>
               </td>
               <td>
@@ -83,7 +105,9 @@ export function JobTable({ jobs, onSelect, onPatch }: Props) {
                   feedback={job.feedback}
                   reasons={job.feedback_reasons}
                   showReasons={false}
-                  onChange={(feedback, reasons) => onPatch(job.job_id, { feedback, feedback_reasons: reasons })}
+                  onChange={(feedback, reasons, stage) =>
+                    onPatch(job.job_id, { feedback, feedback_reasons: reasons, ...(stage && { stage, stage_seconds: 0 }) })
+                  }
                 />
               </td>
             </tr>

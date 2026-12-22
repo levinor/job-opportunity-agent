@@ -11,9 +11,24 @@ OTHERWISE score the role on each signal from 0 to 10 and justify every score:
 - business_influence: defining outcomes, shaping business metrics, working with product/executives.
 - mentoring_expectation: coaching or growing other engineers.
 - delivery_focus: how much the role is about delivering features/tickets/sprints.
+- operational_load: how much of the role is operational technical work: debugging, log analysis, troubleshooting (e.g. Kubernetes), infrastructure operations, secret/Key Vault or pipeline maintenance, production support, incident response. Score the share of the role it occupies; 0 = none, 10 = mostly that. Quote the activities.
 - strategic_influence: shaping technical or product strategy and roadmaps.
 - cross_team_influence: effect beyond one team (several teams, platforms, org-wide standards).
-- remote_flexibility: 10 = fully remote/flexible, 0 = fully on-site; only from explicit statements.
+- remote_flexibility: 10 = fully remote/flexible, 0 = fully on-site; only from explicit statements about working mode.
+
+LOCATION ELIGIBILITY (critical): report where the candidate must live or be allowed to work, in `location_eligibility`.
+- `restriction` is "explicit" ONLY when the text DIRECTLY states a geographic requirement, e.g. "US remote only", "must reside in the United States", "authorized to work in the UK", "available only in Spain", "applicants must be based in the EU", or a required working time zone. Then fill `type` (residency | work_authorization | timezone | onsite_country), `regions` (e.g. ["United States"]) and `evidence` with verbatim quotes of that statement.
+- NEVER infer a restriction from indirect signals: US-style benefits (401k, health/dental insurance, workers' compensation, PTO), salary in USD/GBP, the company's country, the listing's country, EEO text, or mentions of local regulations. Put those in `inferred_signals` (short phrases) and keep `restriction` "none_found".
+- If there is no direct statement, `restriction` is "none_found", `regions` [] and `evidence` []. Absence of a statement is NOT a restriction and NOT permission either.
+- `visa_sponsorship`: "offered", "not_offered" or "unknown" (only when stated).
+
+HARD CONSTRAINTS (critical): list in `hard_constraints` the requirements that could rule the role out for a candidate whatever the technical fit. Report one only when the text DIRECTLY states it, with a verbatim `evidence` quote; never infer one from tone, industry or seniority. `category` must be exactly one of:
+- on_call: a mandatory on-call rotation. weekend_on_call: on-call or work on weekends/holidays. pager_duty: pager / incident paging duty. night_shifts: night, overnight or follow-the-sun shifts.
+- work_authorization: authorization to work in a country required (e.g. "authorization to work permanently in the United States", "right to work in the EU"). citizenship: citizenship required. security_clearance: a clearance required. For these three fill `region` with the country/region named.
+- relocation: relocation is mandatory. office_attendance: office attendance is mandatory (state the days if given).
+- travel: significant travel; put the stated percentage in `value` (integer) when given.
+- language: a required language (state which in `requirement`).
+Optional or "nice to have" items, "occasional" travel and things the text negates ("no on-call") are NOT constraints. `requirement` is a short neutral description. If none is stated, return [].
 
 EVIDENCE RULES (critical)
 - Every signal must be an object: {"score": 0-10, "confidence": "high|medium|low", "reason": "...", "evidence": ["verbatim quote", ...]}.
@@ -46,9 +61,21 @@ Respond with a single JSON object and nothing else:
     "business_influence": {},
     "mentoring_expectation": {},
     "delivery_focus": {},
+    "operational_load": {},
     "strategic_influence": {},
     "cross_team_influence": {},
     "remote_flexibility": {}
   },
+  "location_eligibility": {
+    "restriction": "none_found",
+    "type": "",
+    "regions": [],
+    "evidence": [],
+    "inferred_signals": [],
+    "visa_sponsorship": "unknown"
+  },
+  "hard_constraints": [
+    {"category": "on_call", "requirement": "", "evidence": "verbatim quote", "region": "", "value": null}
+  ],
   "unknowns": []
 }

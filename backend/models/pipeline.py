@@ -18,7 +18,10 @@ class PipelineStage(str, Enum):
     TECHNICAL_INTERVIEW = "TECHNICAL_INTERVIEW"
     FINAL_INTERVIEW = "FINAL_INTERVIEW"
     OFFER = "OFFER"
+    # The company turned the application down.
     REJECTED = "REJECTED"
+    # The user dismissed the job (e.g. 👎); no application involved.
+    DISCARDED = "DISCARDED"
     ACCEPTED = "ACCEPTED"
 
 
@@ -40,6 +43,7 @@ KANBAN_COLUMNS: tuple[tuple[str, str, tuple[PipelineStage, ...]], ...] = (
     ),
     ("offer", "Offer", (PipelineStage.OFFER, PipelineStage.ACCEPTED)),
     ("rejected", "Rejected", (PipelineStage.REJECTED,)),
+    ("discarded", "Discarded", (PipelineStage.DISCARDED,)),
 )
 
 

@@ -1,8 +1,6 @@
-import json
 import base64
 from bs4 import BeautifulSoup
 from jobs.text_cleaner import TextCleaner
-from bs4 import BeautifulSoup
 from models.email_model import Email
 
 from googleapiclient.discovery import build
@@ -103,6 +101,21 @@ class GmailClient:
             if not page_token:
                 return ids
 
+    def search_message_ids(
+        self,
+        label_name: str,
+        query: str,
+        max_results: int = 10,
+    ) -> list[str]:
+        label_id = self.get_label_id(label_name)
+        response = self.service.users().messages().list(
+            userId="me",
+            labelIds=[label_id],
+            q=query,
+            maxResults=max_results,
+        ).execute()
+        return [message["id"] for message in response.get("messages", [])]
+
     def get_message_headers(
         self,
         message_id: str
@@ -149,22 +162,39 @@ class GmailClient:
 
         body = ""
         plain = self._find_part(msg["payload"], "text/plain")
+        html_text = self._find_part(msg["payload"], "text/html")
+        html_links = self._extract_html_links(html_text) if html_text else []
         if plain:
             body = TextCleaner.clean(plain)
-        else:
-            html_text = self._find_part(msg["payload"], "text/html")
-            if html_text:
-                soup = BeautifulSoup(html_text, "html.parser")
-                for tag in soup(["script", "style"]):
-                    tag.decompose()
-                body = TextCleaner.clean(soup.get_text("\n"))
+        elif html_text:
+            soup = BeautifulSoup(html_text, "html.parser")
+            for tag in soup(["script", "style"]):
+                tag.decompose()
+            body = TextCleaner.clean(soup.get_text("\n"))
 
         return Email(
             message_id=message_id,
             sender=sender,
             subject=subject,
-            body=body
+            body=body,
+            html_links=html_links,
         )
+
+    @staticmethod
+    def _extract_html_links(html: str) -> list[tuple[str, str]]:
+        soup = BeautifulSoup(html, "html.parser")
+        links: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for anchor in soup.find_all("a", href=True):
+            href = anchor["href"].strip()
+            if not href.lower().startswith(("http://", "https://")):
+                continue
+            label = " ".join(anchor.stripped_strings)
+            link = (label, href)
+            if link not in seen:
+                seen.add(link)
+                links.append(link)
+        return links
 
     @classmethod
     def _find_part(cls, part: dict, mime_type: str) -> str | None:

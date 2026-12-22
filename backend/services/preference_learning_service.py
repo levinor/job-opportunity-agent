@@ -3,12 +3,16 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from models.job_feedback import Feedback, FeedbackEntry, Reason, reason_label
-from models.job_opportunity import JobOpportunity
+from models.job_opportunity import ContentType, JobOpportunity
+from models.stored_evaluation import StoredEvaluation
+from repositories.evaluation_repository import EvaluationRepository
 from repositories.feedback_repository import FeedbackRepository
 from repositories.job_repository import JobRepository
 
-ORIGINAL_WEIGHT = 0.7
-PREFERENCE_WEIGHT = 0.3
+from services.location_feasibility import assess_location
+from services.location_utils import HYBRID, ONSITE, REMOTE
+from services.score_blend import blend_without_location
+
 NEUTRAL_PREFERENCE = 50
 # Laplace-style smoothing: a single decision never yields a full-strength signal.
 SMOOTHING = 2
@@ -49,6 +53,14 @@ STOPWORDS = frozenset(
     "and the for with con para del los las una de en of to at in a an or sr jr "
     "remote remoto hybrid hibrido híbrido m f d".split()
 )
+
+# Seniority/role words shared by most titles: the role family already captures them, so as
+# separate tokens they only echo the family (or the volume of rejections) and teach nothing.
+GENERIC_TOKENS = frozenset(
+    {"engineer", "engineers", "developer", "developers", "principal", "senior", "lead", "staff"}
+)
+# Work modes the resolved classification can teach; an unknown mode is never guessed.
+LEARNABLE_MODES = (REMOTE, HYBRID, ONSITE)
 
 PRINCIPAL_ENGINEER = "Principal Engineer"
 PRINCIPAL_ARCHITECT = "Principal Architect"
@@ -100,9 +112,15 @@ def role_family(title: str | None) -> str:
     return OTHER
 
 
-def is_remote(job: JobOpportunity) -> bool:
-    text = f"{job.title or ''} {job.location or ''}".lower()
-    return any(marker in text for marker in REMOTE_MARKERS)
+def resolve_work_mode(job: JobOpportunity, evaluation: StoredEvaluation | None = None) -> str:
+    """Work mode as classified by assess_location (listing + the job's own description)."""
+    description = (
+        evaluation.description
+        if evaluation is not None
+        else job.email_content if job.content_type == ContentType.JOB_DESCRIPTION else None
+    )
+    ai = evaluation.job_analysis.get("location_eligibility") if evaluation is not None else None
+    return assess_location(job.location, job.title, description, ai).work_mode
 
 
 def _in_europe(job: JobOpportunity) -> bool:
@@ -113,6 +131,10 @@ def _in_europe(job: JobOpportunity) -> bool:
 def _title_tokens(title: str | None) -> set[str]:
     tokens = {token.rstrip(".") for token in _TOKEN_RE.findall((title or "").lower())}
     return {token for token in tokens if len(token) >= 3 and token not in STOPWORDS}
+
+
+def _learned_tokens(title: str | None) -> set[str]:
+    return _title_tokens(title) - GENERIC_TOKENS
 
 
 def _location_parts(location: str | None) -> set[str]:
@@ -130,12 +152,12 @@ def _has_consulting_signal(job: JobOpportunity) -> bool:
     return any(marker in text for marker in CONSULTING_MARKERS)
 
 
-def job_features(job: JobOpportunity) -> set[tuple[str, str]]:
-    features: set[tuple[str, str]] = {
-        ("family", role_family(job.title)),
-        ("remote", "remote" if is_remote(job) else "onsite"),
-    }
-    features.update(("token", token) for token in _title_tokens(job.title))
+def job_features(job: JobOpportunity, work_mode: str | None = None) -> set[tuple[str, str]]:
+    """``work_mode`` is the one resolved by assess_location; it is never recomputed here."""
+    features: set[tuple[str, str]] = {("family", role_family(job.title))}
+    if work_mode in LEARNABLE_MODES:
+        features.add(("remote", work_mode))
+    features.update(("token", token) for token in _learned_tokens(job.title))
     features.update(("location", part) for part in _location_parts(job.location))
     company = _company(job)
     if company:
@@ -148,9 +170,10 @@ def job_features(job: JobOpportunity) -> set[tuple[str, str]]:
 def counted_features(
     job: JobOpportunity,
     reasons: tuple[Reason, ...] = (),
+    work_mode: str | None = None,
 ) -> set[tuple[str, str]]:
     """Features a decision on this job teaches the model about."""
-    features = job_features(job)
+    features = job_features(job, work_mode)
     if not reasons:
         return features
     kinds = frozenset().union(*(REASON_KINDS[reason] for reason in reasons))
@@ -167,6 +190,11 @@ class PreferenceProfile:
     rejected_reasons: Counter = field(default_factory=Counter)
     # Reasons given when rejecting jobs of each company.
     company_rejection_reasons: dict[str, Counter] = field(default_factory=dict)
+    # Work mode of every job as resolved by assess_location, by job id.
+    work_modes: dict[str, str] = field(default_factory=dict)
+
+    def mode_of(self, job: JobOpportunity) -> str | None:
+        return self.work_modes.get(str(job.job_id))
 
     @property
     def interesting_count(self) -> int:
@@ -193,7 +221,7 @@ class PreferenceProfile:
         """Share of interesting jobs that are remote."""
         if not self.liked_jobs:
             return 0.0
-        return sum(1 for job in self.liked_jobs if is_remote(job)) / len(self.liked_jobs)
+        return sum(1 for job in self.liked_jobs if self.mode_of(job) == REMOTE) / len(self.liked_jobs)
 
     def _top(self, counter: Counter, kind: str, limit: int) -> list[tuple[str, int]]:
         items = [(key[1], count) for key, count in counter.items() if key[0] == kind]
@@ -252,20 +280,27 @@ class PreferenceLearningService:
         self,
         job_repository: JobRepository,
         feedback_repository: FeedbackRepository,
+        evaluation_repository: EvaluationRepository | None = None,
     ) -> None:
         self.job_repository = job_repository
         self.feedback_repository = feedback_repository
+        self.evaluation_repository = evaluation_repository
 
     def build_profile(self) -> PreferenceProfile:
         entries = self.feedback_repository.get_all_entries()
         profile = PreferenceProfile()
         if not entries:
             return profile
-        for job in self.job_repository.get_all_jobs():
+        jobs = self.job_repository.get_all_jobs()
+        evaluations = self.evaluation_repository.get_all() if self.evaluation_repository else {}
+        profile.work_modes = {
+            str(job.job_id): resolve_work_mode(job, evaluations.get(str(job.job_id))) for job in jobs
+        }
+        for job in jobs:
             entry = entries.get(str(job.job_id))
             if entry is None:
                 continue
-            features = counted_features(job, entry.reasons)
+            features = counted_features(job, entry.reasons, profile.mode_of(job))
             company = _company(job)
             if entry.feedback == Feedback.INTERESTING:
                 profile.liked.update(features)
@@ -301,9 +336,8 @@ class PreferenceLearningService:
     ) -> JobInsight:
         original = job.score if job.score is not None else 0
         preference = self.preference_score(job, profile, entry)
-        final = original if preference is None else round(
-            original * ORIGINAL_WEIGHT + preference * PREFERENCE_WEIGHT
-        )
+        # Geography is added later by the ranking, which knows the description.
+        final = blend_without_location(original, None, preference)
         reasons, cautions = self.explain(job, profile, entry)
         return JobInsight(
             preference,
@@ -328,9 +362,9 @@ class PreferenceLearningService:
         if profile.total_decisions == 0:
             return None
 
-        own = self._own_features(job, entry)
+        own = self._own_features(job, entry, profile)
         signals: dict[str, list[float]] = {}
-        for feature in job_features(job):
+        for feature in job_features(job, profile.mode_of(job)):
             liked = profile.liked[feature]
             rejected = profile.rejected[feature]
             if feature in own:
@@ -357,11 +391,12 @@ class PreferenceLearningService:
     def _own_features(
         job: JobOpportunity,
         entry: FeedbackEntry | None,
+        profile: PreferenceProfile,
     ) -> set[tuple[str, str]]:
         """Features this job's own decision added to the profile."""
         if entry is None:
             return set()
-        return counted_features(job, entry.reasons)
+        return counted_features(job, entry.reasons, profile.mode_of(job))
 
     def explain(
         self,
@@ -382,12 +417,12 @@ class PreferenceLearningService:
             reasons.append("Architecture-oriented title")
         if family == TECH_LEAD:
             reasons.append("Technical leadership role")
-        if is_remote(job):
+        if profile.mode_of(job) == REMOTE:
             reasons.append("Remote-friendly")
         if _in_europe(job):
             reasons.append("Europe-based location")
 
-        own = self._own_features(job, entry)
+        own = self._own_features(job, entry, profile)
         liked_same, rejected_same = self._counts(profile, ("family", family), own, entry)
         if liked_same:
             reasons.append(f"Similar to {liked_same} previously liked job(s) ({family})")

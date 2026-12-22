@@ -10,7 +10,8 @@ from datetime import datetime
 import re
 
 from models.candidate_profile import CandidateProfile
-from models.job_opportunity import JobOpportunity
+from models.job_feedback import Feedback
+from models.job_opportunity import ContentType, JobOpportunity
 from models.pipeline import DEFAULT_STAGE, PipelineStage
 from models.ranked_job import RankedJob
 from models.stored_evaluation import StoredEvaluation
@@ -18,7 +19,11 @@ from repositories.evaluation_repository import EvaluationRepository
 from repositories.job_repository import JobRepository
 from repositories.pipeline_repository import PipelineRepository
 from repositories.profile_repository import ProfileRepository
-from services.location_utils import REMOTE, country_of, work_mode
+from services.career_projection import assess_career
+from services.hard_constraints import assess_constraints, constraint_risk
+from services.location_feasibility import assess_location
+from services.location_utils import REMOTE, country_of
+from services.score_blend import blend, blend_without_location, breakdown
 from services.preference_learning_service import (
     JobInsight,
     PreferenceLearningService,
@@ -38,7 +43,7 @@ class RankingFilters:
     stage: PipelineStage | None = None
     min_score: int | None = None
     max_score: int | None = None
-    feedback: str | None = None  # "unrated" | "INTERESTING" | "NOT_INTERESTING"
+    feedback: str | None = None  # "unrated" | "not_disliked" | "INTERESTING" | "NOT_INTERESTING"
 
 
 def _title_has_role(title_words: list[str], role: str) -> bool:
@@ -165,18 +170,42 @@ class JobRankingService:
         now: datetime,
         evaluation: StoredEvaluation | None = None,
     ) -> RankedJob:
-        mode = work_mode(job.location, job.title)
         country = country_of(job.location)
+        # Only a description that belongs to this job can say anything about presence.
+        description = (
+            evaluation.description
+            if evaluation is not None
+            else job.email_content if job.content_type == ContentType.JOB_DESCRIPTION else None
+        )
+        assessment = assess_location(
+            job.location, job.title, description,
+            evaluation.job_analysis.get("location_eligibility") if evaluation is not None else None,
+        )
+        # Single source of truth: the work mode shown and filtered is the one scored.
+        mode = assessment.work_mode
         match, profile_strengths, red_flags = profile_match(job, profile, mode, country)
         strengths = list(dict.fromkeys([*profile_strengths, *insight.reasons]))
-        score = insight.final_score
+        career = assess_career(
+            job.title, profile,
+            evaluation.dimension_scores.get("career_progression") if evaluation is not None else None,
+        )
+        professional = evaluation.match_score if evaluation is not None else (job.score or 0)
+        location_part = None if assessment.neutral else assessment.score
+        constraints = (
+            assess_constraints(evaluation.job_analysis.get("hard_constraints")) if evaluation is not None else []
+        )
+        risk = constraint_risk(constraints)
+        score = max(0, blend(professional, location_part, career.score, insight.preference_score) - risk)
+        assessment.score_without_location = max(0, blend_without_location(
+            professional, career.score, insight.preference_score
+        ) - risk)
+        assessment.impact = score - assessment.score_without_location
         recommendation = recommend(score, red_flags)
         concerns = insight.cautions
         if evaluation is not None:
-            # The AI judged the real description against CV and goals: it replaces
-            # the heuristic score and explanations (the heuristic values stay visible
-            # as original_score / preference_score).
-            score = evaluation.match_score
+            # The AI judged the real description against CV and goals: its score
+            # replaces the keyword score as the professional fit (the heuristic
+            # values stay visible as original_score / preference_score).
             recommendation = evaluation.recommendation or recommend(score, evaluation.red_flags)
             strengths, concerns, red_flags = (
                 evaluation.strengths, evaluation.concerns, evaluation.red_flags,
@@ -207,6 +236,13 @@ class JobRankingService:
             feedback=insight.feedback,
             feedback_reasons=list(insight.feedback_reasons),
             stage=stage,
+            location_assessment=assessment,
+            career_projection=career,
+            score_breakdown=breakdown(
+                professional, location_part, career.score, insight.preference_score, evaluation is not None
+            ),
+            constraint_risk=risk,
+            hard_constraints=constraints,
             stage_seconds=max(0, int((now - entered).total_seconds())) if entered else 0,
             first_seen=job.first_seen.isoformat() if job.first_seen else None,
         )
@@ -233,9 +269,28 @@ def apply_filters(jobs: list[RankedJob], filters: RankingFilters) -> list[Ranked
             continue
         if filters.feedback == "unrated" and job.feedback is not None:
             continue
+        if filters.feedback == "not_disliked" and job.feedback == Feedback.NOT_INTERESTING:
+            continue
         if filters.feedback in ("INTERESTING", "NOT_INTERESTING") and (
             job.feedback is None or job.feedback.value != filters.feedback
         ):
             continue
         result.append(job)
     return result
+
+
+SORT_KEYS = {
+    "score": lambda job: job.score,
+    "match": lambda job: job.match_percentage,
+    "job": lambda job: job.title.lower(),
+    "location": lambda job: (job.location or "").lower(),
+    "recommendation": lambda job: job.recommendation.lower(),
+    "stage": lambda job: list(PipelineStage).index(job.stage),
+    "feedback": lambda job: job.feedback.value if job.feedback else "",
+}
+
+
+def sort_jobs(jobs: list[RankedJob], key: str, descending: bool) -> list[RankedJob]:
+    """Stable sort; ties keep the default order (best score first)."""
+    return sorted(jobs, key=SORT_KEYS[key], reverse=descending)
+

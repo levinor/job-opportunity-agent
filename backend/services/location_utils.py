@@ -14,9 +14,17 @@ _REMOTE_RE = re.compile(
     r"remote|remoto|teletrabajo|anywhere|work from home|home office", re.IGNORECASE
 )
 _HYBRID_RE = re.compile(r"hybrid|h[ií]brido", re.IGNORECASE)
+_ONSITE_RE = re.compile(r"on-?\s?site|presencial|in[- ]office", re.IGNORECASE)
 
 _COUNTRY_ALIASES: tuple[tuple[str, str], ...] = (
-    ("Spain", r"spain|españa|espana|madrid|barcelona|girona|murcia|valencia|sevilla|tres cantos|bilbao"),
+    (
+        "Spain",
+        r"spain|españa|espana|madrid|barcelona|girona|murcia|val[eè]ncia|sevilla|tres cantos|bilbao|"
+        r"alicante|alacant|castell[oó]n|elche|elx|comunitat valenciana|comunidad valenciana|"
+        r"zaragoza|m[aá]laga|valladolid|vigo|a coru[nñ]a|pamplona|san sebasti[aá]n|granada|"
+        r"palma de mallorca|las palmas|tenerife|alcobendas|pozuelo|las rozas|sant cugat|"
+        r"l'hospitalet|catalu[nñ]a|catalonia",
+    ),
     ("United Kingdom", r"united kingdom|reino unido|\buk\b|londres|london|england|scotland"),
     ("United States", r"united states|estados unidos|\busa\b|\bu\.s\.|\bus\b|nueva york|new york"),
     ("Canada", r"canad[aá]"),
@@ -32,13 +40,16 @@ _COMPILED = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern i
 _US_STATE_RE = re.compile(r",\s*[A-Z]{2}$")
 
 
-def work_mode(location: str | None, title: str | None = None) -> str:
+def explicit_work_mode(location: str | None, title: str | None = None) -> str | None:
+    """Mode stated in the listing itself, or None when it says nothing about it."""
     text = f"{title or ''} {location or ''}"
     if _HYBRID_RE.search(text):
         return HYBRID
     if _REMOTE_RE.search(text):
         return REMOTE
-    return ONSITE
+    if _ONSITE_RE.search(text):
+        return ONSITE
+    return None
 
 
 def country_of(location: str | None) -> str:

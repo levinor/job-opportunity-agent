@@ -201,6 +201,30 @@ def _backfill_content_type(connection: sqlite3.Connection) -> None:
         )
 
 
+def _convert_rejected_to_discarded(connection: sqlite3.Connection) -> None:
+    """One-off: before the DISCARDED stage existed, REJECTED meant "I dismissed it".
+
+    Guarded by user_version because REJECTED now means "the company said no" and
+    must not be converted again.
+    """
+    if connection.execute("PRAGMA user_version").fetchone()[0] >= 1:
+        return
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        connection.execute("UPDATE pipeline_stage SET stage = 'DISCARDED' WHERE stage = 'REJECTED'")
+        connection.execute(
+            "UPDATE pipeline_history SET from_stage = 'DISCARDED' WHERE from_stage = 'REJECTED'"
+        )
+        connection.execute(
+            "UPDATE pipeline_history SET to_stage = 'DISCARDED' WHERE to_stage = 'REJECTED'"
+        )
+        connection.execute("PRAGMA user_version = 1")
+        connection.execute("COMMIT")
+    except Exception:
+        connection.execute("ROLLBACK")
+        raise
+
+
 def initialize(path: str = DEFAULT_DB_FILE) -> None:
     """Create the schema and import legacy CSV files once per process."""
     key = _key(path)
@@ -254,6 +278,7 @@ def initialize(path: str = DEFAULT_DB_FILE) -> None:
                     "ALTER TABLE job_evaluation ADD COLUMN evaluation_id TEXT NOT NULL DEFAULT ''"
                 )
             _backfill_content_type(connection)
+            _convert_rejected_to_discarded(connection)
             import_legacy_csv(connection, Path(path).parent)
         finally:
             connection.close()

@@ -18,6 +18,7 @@ from models.evaluation_pipeline import (
     StructuredJobProfile,
 )
 from prompts.loader import load_prompt
+from services.hard_constraints import CATEGORIES
 
 _SCOPES = ("single_team", "multi_team", "organizational", "unknown")
 _CONFIDENCES = ("high", "medium", "low")
@@ -75,8 +76,53 @@ class JobAnalysisAgent:
             scope=scope if scope in _SCOPES else "unknown",
             scope_evidence=verified_quotes(string_list(payload.get("scope_evidence")), description),
             signals=signals,
+            location_eligibility=JobAnalysisAgent._eligibility(payload.get("location_eligibility"), description),
+            hard_constraints=JobAnalysisAgent._constraints(payload.get("hard_constraints"), description),
             unknowns=string_list(payload.get("unknowns")),
         )
+
+    @staticmethod
+    def _constraints(raw, description: str) -> list[dict]:
+        """A hard constraint survives only with a known category and a quote really in the text."""
+        if not isinstance(raw, list):
+            return []
+        result = []
+        for item in raw:
+            if not isinstance(item, dict) or item.get("category") not in CATEGORIES:
+                continue
+            quotes = item.get("evidence")
+            quotes = verified_quotes([quotes] if isinstance(quotes, str) else string_list(quotes), description)
+            if not quotes:
+                continue
+            value = item.get("value")
+            result.append(
+                {
+                    "category": item["category"],
+                    "requirement": str(item.get("requirement") or "").strip(),
+                    "evidence": quotes[0],
+                    "region": str(item.get("region") or "").strip(),
+                    "value": clamp_int(value, 0, 100) if isinstance(value, (int, float)) else None,
+                }
+            )
+        return result
+
+    @staticmethod
+    def _eligibility(raw, description: str) -> dict:
+        """An "explicit" restriction survives only with a quote really present in the text."""
+        none_found = {"restriction": "none_found", "evidence": [], "regions": []}
+        if not isinstance(raw, dict):
+            return none_found
+        result = {
+            "restriction": "none_found",
+            "type": str(raw.get("type") or "").strip().lower(),
+            "regions": string_list(raw.get("regions")),
+            "evidence": verified_quotes(string_list(raw.get("evidence")), description),
+            "inferred_signals": string_list(raw.get("inferred_signals")),
+            "visa_sponsorship": str(raw.get("visa_sponsorship") or "unknown").strip().lower(),
+        }
+        if str(raw.get("restriction", "")).lower() == "explicit" and result["evidence"] and result["regions"]:
+            result["restriction"] = "explicit"
+        return result
 
     @staticmethod
     def _signal(raw, description: str) -> ScoredSignal:

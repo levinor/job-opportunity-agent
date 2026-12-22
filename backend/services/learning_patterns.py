@@ -9,9 +9,9 @@ from collections import Counter
 from dataclasses import dataclass
 
 from models.job_feedback import Reason
+from services.location_utils import REMOTE
 from services.preference_learning_service import (
     PreferenceProfile,
-    is_remote,
     _title_tokens,
 )
 
@@ -69,7 +69,7 @@ def detect_patterns(profile: PreferenceProfile) -> list[Pattern]:
         patterns.append(Pattern("negative", "Avoids consulting / staff augmentation", consulting))
 
     if len(profile.liked_jobs) >= MIN_EVIDENCE:
-        remote_liked = sum(1 for job in profile.liked_jobs if is_remote(job))
+        remote_liked = sum(1 for job in profile.liked_jobs if profile.mode_of(job) == REMOTE)
         if remote_liked / len(profile.liked_jobs) >= 0.6:
             patterns.append(Pattern("positive", "Prefers remote roles", remote_liked))
 

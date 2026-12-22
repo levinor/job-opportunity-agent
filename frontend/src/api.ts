@@ -23,7 +23,8 @@ export interface Resource<T> {
 }
 
 // Minimal data hook: refetches when the path changes or reload() is called.
-export function useApi<T>(path: string): Resource<T> {
+// Pass the sync version as refreshKey to also refetch when new jobs arrive.
+export function useApi<T>(path: string, refreshKey = 0): Resource<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,7 +49,7 @@ export function useApi<T>(path: string): Resource<T> {
     return () => {
       cancelled = true;
     };
-  }, [path, version]);
+  }, [path, version, refreshKey]);
 
   const reload = useCallback(() => setVersion((value) => value + 1), []);
   return { data, error, loading, reload };

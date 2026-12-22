@@ -13,11 +13,13 @@ import { Settings, SettingsGeneral } from "./pages/Settings";
 import { SettingsAI } from "./pages/SettingsAI";
 import { SettingsDiagnostics } from "./pages/SettingsDiagnostics";
 import { StatsProvider } from "./stats";
+import { SyncProvider } from "./syncStatus";
 import "./styles.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
+      <SyncProvider>
       <StatsProvider>
         <Routes>
           <Route element={<Layout />}>
@@ -37,6 +39,7 @@ createRoot(document.getElementById("root")!).render(
           </Route>
         </Routes>
       </StatsProvider>
+      </SyncProvider>
     </BrowserRouter>
   </StrictMode>,
 );

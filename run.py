@@ -118,29 +118,13 @@ def start_server() -> tuple[uvicorn.Server, threading.Thread]:
     return server, thread
 
 
-def sync_in_background() -> threading.Thread:
+def sync_in_background() -> threading.Thread | None:
     # Runs while the dashboard is already open. A failed sync (credentials,
     # network) is only reported: the stored jobs stay reviewable, and every
     # email is committed on its own, so stopping midway loses nothing.
-    def work() -> None:
-        from services.sync_status import sync_status
+    from services.sync_runner import start_sync
 
-        sync_status.start()
-        try:
-            from sync import describe, run_sync
-
-            text = describe(run_sync(print, sync_status.step))
-            sync_status.finish(text)
-            print(text)
-            print("Refresh the page to see new jobs.")
-        except Exception as error:
-            text = f"Sync failed ({type(error).__name__}: {error}); stored jobs are unaffected."
-            sync_status.fail(text)
-            print(text)
-
-    thread = threading.Thread(target=work, name="gmail-sync", daemon=True)
-    thread.start()
-    return thread
+    return start_sync()
 
 
 def main() -> int:

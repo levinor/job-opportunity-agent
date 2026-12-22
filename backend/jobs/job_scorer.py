@@ -1,83 +1,41 @@
-
+"""Keyword score of a job title: the cheap first pass, before any AI evaluation."""
 from models.job_opportunity import JobOpportunity
+
+BASE_SCORE = 50
+
+# Points for each keyword found in the title; they add up.
+KEYWORD_POINTS: dict[str, int] = {
+    # Closer to the target roles and stack
+    "principal": 30,
+    "staff": 30,
+    "architect": 25,
+    "architecture": 25,
+    ".net": 10,
+    "azure": 10,
+    "cloud": 10,
+    "software engineer": 5,
+    "principal engineer": 10,
+    "staff engineer": 10,
+    # Further away
+    "manager": -20,
+    "director": -30,
+    "sales": -50,
+    "payroll": -50,
+    "account": -30,
+    "procurement": -40,
+}
+TECH_LEAD_POINTS = 20
+LEAD_POINTS = 10
 
 
 class JobScorer:
-
-    def score(
-        self,
-        job: JobOpportunity
-    ) -> int:
-
-        score = 50
-
-        title = (
-            job.title or ""
-        ).lower()
-
-        # Muy alineado contigo
-
-        if "principal" in title:
-            score += 30
-
-        if "staff" in title:
-            score += 30
-
-        if "architect" in title:
-            score += 25
-
-        if "architecture" in title:
-            score += 25
-
-        if "tech lead" in title:
-            score += 20
-
-        elif "lead" in title:
-            score += 10
-
-        if ".net" in title:
-            score += 10
-
-        if "azure" in title:
-            score += 10
-
-        if "cloud" in title:
-            score += 10
-
-        if "software engineer" in title:
-            score += 5
-        
-        if "principal engineer" in title:
-            score += 10
-
-        if "staff engineer" in title:
-            score += 10
-
-        # Menos alineado
-
-        if "manager" in title:
-            score -= 20
-
-        if "director" in title:
-            score -= 30
-
-        if "sales" in title:
-            score -= 50
-
-        if "payroll" in title:
-            score -= 50
-
-        if "account" in title:
-            score -= 30
-
-        if "procurement" in title:
-            score -= 40
-
-
-        return max(
-            0,
-            min(
-                score,
-                100
-            )
+    def score(self, job: JobOpportunity) -> int:
+        title = (job.title or "").lower()
+        score = BASE_SCORE + sum(
+            points for keyword, points in KEYWORD_POINTS.items() if keyword in title
         )
+        if "tech lead" in title:
+            score += TECH_LEAD_POINTS
+        elif "lead" in title:
+            score += LEAD_POINTS
+        return max(0, min(score, 100))
